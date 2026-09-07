@@ -1,0 +1,10 @@
+{
+  "files": [
+    "worker.min.js",
+    "tesseract-core-simd-lstm.wasm.js",
+    "tesseract-core-lstm.wasm.js",
+    "eng.traineddata.gz",
+    "ita.traineddata.gz"
+  ],
+  "bytes": 11272199
+}
