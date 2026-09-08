@@ -77,6 +77,7 @@ partire da lì, non da qui.
 | `sw.js`, `workbox-*.js` | service worker e runtime Workbox per la cache offline |
 | `icon-*.png`, `manifest.webmanifest` | icone e manifest della PWA |
 | `docs/` | le schermate di questo README |
+| `.github/workflows/pages.yml` | workflow che pubblica il sito su GitHub Pages a ogni push su `main` |
 | `.nojekyll` | disattiva Jekyll su GitHub Pages: senza, alcune cartelle verrebbero ignorate |
 
 Circa **18 MB** in 104 file: `tesseract/` ~11 MB, `data/` ~6,4 MB, `assets/` ~408 KB,
@@ -104,12 +105,19 @@ npm ci
 npm run build
 ```
 
+Il progetto sorgente deve avere `base: '/Magic-DeckForge-Beta/'` in `vite.config.ts`: questo
+repository è un *project site*, servito da un sottopercorso e non dalla root del dominio. Con
+`base: '/'` il sito si pubblica ma resta bianco, perché `index.html` cerca i bundle in
+`errorrmino-404.github.io/assets/` invece che sotto `/Magic-DeckForge-Beta/`. Per lo stesso
+motivo i path assoluti scritti a mano nel codice (`/tesseract/`, `/mana/`) vanno costruiti con
+`import.meta.env.BASE_URL`, che Vite sostituisce con il `base` giusto.
+
 Poi, in questa cartella:
 
 1. Copiare il contenuto di `<progetto>/app/dist` sopra i file esistenti.
 2. **Togliere l'eventuale `CNAME`**: è un residuo di una pubblicazione su Surge e su GitHub
    Pages, con un dominio non configurato, può rendere il sito irraggiungibile.
-3. Lasciare al loro posto `.nojekyll`, `docs/` e questo README.
+3. Lasciare al loro posto `.nojekyll`, `.github/`, `docs/` e questo README.
 4. Commit e push:
 
 ```powershell
@@ -118,7 +126,11 @@ git commit -m "Aggiorna sito compilato"
 git push
 ```
 
-GitHub Pages ripubblica da solo, di norma entro un minuto.
+Il workflow `.github/workflows/pages.yml` pubblica da solo a ogni push su `main`, di norma entro
+un minuto. Lo stato della pubblicazione si vede nel tab Actions.
+
+Il repository deve essere **pubblico**: GitHub Pages gratuito non serve siti da repository
+privati.
 
 ## Come si spegne la pubblicazione
 
@@ -128,7 +140,7 @@ Dal più leggero al più definitivo:
    "None"). Da riga di comando, con `gh` autenticato:
 
    ```bash
-   gh api -X DELETE repos/ErrorrMino-404/ErrorrMino-404.github.io/pages
+   gh api -X DELETE repos/ErrorrMino-404/Magic-DeckForge-Beta/pages
    ```
 
 2. **Rendere privato il repository.** Settings → General → Danger Zone → Change visibility.
