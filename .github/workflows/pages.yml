@@ -24,11 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # enablement: true attiva GitHub Pages sul repository se non lo e' gia',
-      # senza doverlo fare a mano da Settings.
+      # Pages va attivato una volta a mano: Settings -> Pages -> Source:
+      # GitHub Actions. Il GITHUB_TOKEN del workflow ha pages: write, che
+      # basta a pubblicare ma non a creare il sito Pages (serve un permesso
+      # di amministrazione del repository), quindi enablement: true fallisce
+      # con "Resource not accessible by integration".
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       # Il sito compilato sta nella root del repository.
       - uses: actions/upload-pages-artifact@v3

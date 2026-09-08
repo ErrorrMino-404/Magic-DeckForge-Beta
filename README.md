@@ -130,7 +130,9 @@ Il workflow `.github/workflows/pages.yml` pubblica da solo a ogni push su `main`
 un minuto. Lo stato della pubblicazione si vede nel tab Actions.
 
 Il repository deve essere **pubblico**: GitHub Pages gratuito non serve siti da repository
-privati.
+privati. Pages va inoltre attivato **una volta sola a mano**, in Settings → Pages → Source →
+*GitHub Actions*: il `GITHUB_TOKEN` del workflow puo' pubblicare su un sito Pages esistente, ma
+non crearlo.
 
 ## Come si spegne la pubblicazione
 
