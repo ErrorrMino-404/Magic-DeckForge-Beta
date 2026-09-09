@@ -1,25 +1,25 @@
 {
   "name": "MTG DeckForge",
   "short_name": "DeckForge",
-  "start_url": "/Magic-DeckForge-Beta/",
-  "scope": "/Magic-DeckForge-Beta/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#12100e",
   "theme_color": "#12100e",
   "orientation": "portrait",
   "icons": [
     {
-      "src": "/Magic-DeckForge-Beta/icon-192.png",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/Magic-DeckForge-Beta/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "/Magic-DeckForge-Beta/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

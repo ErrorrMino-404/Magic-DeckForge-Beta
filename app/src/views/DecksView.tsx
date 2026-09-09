@@ -1,0 +1,1192 @@
+import ManaText from '../ManaText';
+import ActionDialog from '../ActionDialog';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BY_ID, CARD_TAGS, TAGS, cardById, db } from '../db';
+import { deleteDeck, listDecks, rehydrate, renameDeck, saveDeck, defaultDeckName } from '../decks-store';
+import {
+  BRACKETS, BRACKET_RULES, CATEGORY_LABEL, COMBO_CAVEAT, ROLES, TagIndex, buildCommanderDeck,
+  commandersForCard, deckTotal, isBasicLand, isCommander, poolFor, rankCommanders,
+  ARCHETYPES, ARCHETYPE_BY_KEY, classifyCommander, commanderFitFor,
+  type ArchetypeKey, type ArchetypeVerdict,
+  type Bracket, type BracketCategory, type BuiltDeck, type CommanderOption,
+  type OwnedCard, type Role, type ScorePart,
+} from '../engine';
+import { aiEnabled, buildDeckWithAi, loadAiSettings, type AiPlan, type AiSettings } from '../ai';
+import {
+  addCard, alternativesFor, removeCard, replaceCard, restat, type Alternative,
+} from '../deck-edit';
+import { colorsOf, imageUrl, type Card, type SavedDeck } from '../types';
+import { countByType, countByTribe } from '../card-facets';
+import CardSheet from '../CardSheet';
+
+const ROLE_LABEL: Record<Role, string> = {
+  ramp: 'mana extra', draw: 'pescata', removal: 'rimozioni', sweeper: 'pulizia campo',
+  protection: 'protezione', tutor: 'ricerca carte', recursion: 'recupero', counter: 'neutralizza',
+};
+
+/** I limiti del bracket in una riga, quelli che il motore applica davvero. */
+function bracketLimits(b: Bracket): string {
+  const rule = BRACKET_RULES[b];
+  const cap = (n: number, one: string, many: string) =>
+    n === Infinity ? `${many} senza limite` : n === 0 ? `niente ${many}` : `fino a ${n} ${n === 1 ? one : many}`;
+  return [
+    cap(rule.gameChangers, 'Game Changer', 'Game Changer'),
+    cap(rule.massLandDenial, 'carta che rade le terre', 'carte che radono le terre'),
+    cap(rule.extraTurns, 'turno extra', 'turni extra'),
+    cap(rule.tutors, 'carta che cerca nel mazzo', 'carte che cercano nel mazzo'),
+  ].join(', ') + '.';
+}
+
+/** Quanti comandanti per blocco, sia in classifica sia fra quelli incompleti. */
+const PAGE = 12;
+/** Quelli non ancora costruibili sono una lista di servizio: blocco piu' corto. */
+const SHORT_PAGE = 6;
+/** Quante tipologie mostrare prima di chiedere «mostrale tutte». */
+const ARCH_CHIPS = 6;
+
+/** Il pulsante «mostra altri», identico ovunque si allunghi una lista. */
+function MoreButton({ left, step, onMore }: { left: number; step: number; onMore: () => void }) {
+  if (left <= 0) return null;
+  const n = Math.min(step, left);
+  return (
+    <button type="button" className="cta ghost more" onClick={onMore}>
+      Mostra altri {n} · ne restano {left}
+    </button>
+  );
+}
+
+/** Le quattro voci del punteggio, dette come le direbbe un giocatore. */
+const PART_LABEL: Record<ScorePart['key'], { name: string; blurb: string }> = {
+  quality: {
+    name: 'qualità delle carte',
+    blurb: 'quanto sono giocate su EDHREC le 60 carte migliori che hai nei suoi colori',
+  },
+  synergy: {
+    name: 'sinergia',
+    blurb: 'quanti temi quelle carte condividono con il comandante',
+  },
+  coverage: {
+    name: 'copertura',
+    blurb: 'se hai abbastanza carte nei suoi colori per riempire il mazzo; oltre il minimo non sale più',
+  },
+  commander: {
+    name: 'il comandante',
+    blurb: 'quanto è giocato il comandante stesso',
+  },
+};
+
+/**
+ * Come si legge un punteggio in valore assoluto.
+ *
+ * La scala e' compressa: sommando quattro medie pesate e' matematicamente
+ * impossibile arrivare vicino a 100, e nelle collezioni reali i punteggi
+ * stanno fra 25 e 50. Le soglie sono tarate su quell'intervallo, non su una
+ * percentuale immaginaria, altrimenti ogni mazzo sembrerebbe una bocciatura.
+ */
+/**
+ * Sinergia media sopra la quale un comandante e' davvero "a tema", e qualita'
+ * media sopra la quale la collezione gli offre "carte forti". Sono soglie
+ * assolute, non percentili: sinergia e qualita' hanno una scala propria, e una
+ * collezione povera non deve vedersi promuovere il suo comandante meno peggio
+ * solo perche' gli altri stanno sotto.
+ */
+const A_TEMA = 0.20;
+const CARTE_FORTI = 0.42;
+
+/**
+ * La fascia dice a parole quello che il totale non sa separare.
+ *
+ * Prima si ricavava dal punteggio complessivo, e le due cose che nomina --
+ * quanto e' a tema, quanto sono forti le carte -- sono due voci distinte che
+ * la media confonde: Faramir, Field Commander ha la terza sinergia di tutta la
+ * collezione di prova e si prendeva "costruibile, poco a tema" perche' il suo
+ * totale cadeva a 37. Ora ogni meta' della frase viene dalla voce che la
+ * riguarda.
+ *
+ * Sparisce anche una fascia che non si poteva raggiungere: "ottima base" era
+ * legata a 45 punti, e su una collezione vera il massimo assoluto era 42.
+ */
+function scoreBand(option: CommanderOption): string {
+  if (!option.buildable) return 'la collezione non basta';
+  const tema = option.avgSynergy >= A_TEMA;
+  const forti = option.avgQuality >= CARTE_FORTI;
+  if (tema && forti) return 'ottima base';
+  if (tema) return 'molto a tema';
+  if (forti) return 'carte forti, tema annacquato';
+  return 'costruibile, poco a tema';
+}
+
+/**
+ * Il pannello che spiega il numero. Vive chiuso: chi ha capito la scala non
+ * deve riscorrerla ogni volta, chi non l'ha capita non deve indovinarla.
+ */
+function ScoreLegend() {
+  return (
+    <details className="scorehelp">
+      <summary>Cosa vuol dire un punteggio di 40 o 42?</summary>
+      <div className="scorehelp-body">
+        <p>
+          È la <b>compatibilità fra quel comandante e la tua collezione</b>, da 0 a 100.
+          Non è la forza del mazzo a un torneo: dice quanto bene le carte che possiedi
+          già lavorano per lui.
+        </p>
+        <p>
+          La scala è compressa. Nelle collezioni vere quasi tutti i punteggi cadono
+          <b> fra 25 e 50</b>: 100 vorrebbe dire avere le carte più giocate del formato
+          e tutte a tema, cioè un caso che non esiste. Quindi <b>40 è un buon punteggio</b>,
+          non un quattro in pagella.
+        </p>
+        <p>
+          La frase accanto al numero non viene dal numero: guarda le due voci che
+          nomina, così un comandante molto a tema resta «a tema» anche quando la
+          media lo tiene basso.
+        </p>
+        <ul className="scorebands">
+          <li><b>ottima base</b> — carte forti <i>e</i> molto a tema.</li>
+          <li><b>molto a tema</b> — la collezione lavora per lui, anche se le carte
+            non sono le più giocate del formato.</li>
+          <li><b>carte forti, tema annacquato</b> — buone carte nei suoi colori, ma
+            poco che parli col comandante.</li>
+          <li><b>costruibile, poco a tema</b> — le 100 carte ci sono, il resto lo fa
+            il riempimento.</li>
+          <li><b>la collezione non basta</b> — non arriva a 100 carte legali.</li>
+        </ul>
+        <p>
+          Fra 40 e 42 la differenza è <b>minima</b>: due punti sono rumore, e a parità
+          quasi totale conta più quale comandante ti diverte. Sopra i 4–5 punti di
+          distacco, invece, il divario si vede giocando.
+        </p>
+        <p>Ogni punteggio nasce da quattro voci, con questi pesi:</p>
+        <ul className="scorebands">
+          <li><b>40%</b> {PART_LABEL.quality.name} — {PART_LABEL.quality.blurb}.</li>
+          <li><b>35%</b> {PART_LABEL.synergy.name} — {PART_LABEL.synergy.blurb}.</li>
+          <li><b>15%</b> {PART_LABEL.coverage.name} — {PART_LABEL.coverage.blurb}.</li>
+          <li><b>10%</b> {PART_LABEL.commander.name} — {PART_LABEL.commander.blurb}.</li>
+        </ul>
+        <p className="hint">
+          Su ogni comandante puoi aprire «da dove viene questo punteggio» per vedere
+          quanto ha preso in ciascuna delle quattro voci.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+/** Il dettaglio delle quattro voci per un singolo comandante. */
+function ScoreBreakdown({ option, best }: { option: CommanderOption; best?: number }) {
+  const total = Math.round(option.score * 100);
+  const gap = best !== undefined ? Math.round(best * 100) - total : 0;
+  return (
+    <details className="scorewhy">
+      <summary>Da dove viene questo {total}</summary>
+      <div className="scoreparts">
+        {option.parts.map((p) => (
+          <div key={p.key} className="scorepart">
+            <span className="pl">{PART_LABEL[p.key].name}</span>
+            <span className="pb"><i style={{ width: `${Math.round(p.value * 100)}%` }} /></span>
+            <span className="pv">{Math.round(p.value * 100)}<em>/100</em></span>
+            <span className="pw">pesa {Math.round(p.weight * 100)}%</span>
+          </div>
+        ))}
+      </div>
+      {/* La fascia ("ottima base") sta gia' accanto al numero: qui serve il
+          confronto, che e' l'unica cosa che il numero da solo non dice. */}
+      <p className="hint">
+        {gap <= 0
+          // Gap 0 non vuol dire "il primo": due comandanti possono arrotondare
+          // allo stesso numero. Si dice il vero, cioe' che sono a pari merito.
+          ? 'è fra i punteggi più alti della tua collezione.'
+          : gap <= 2
+            ? `${gap} punt${gap === 1 ? 'o' : 'i'} sotto il primo della lista: differenza trascurabile.`
+            : `${gap} punti sotto il primo della lista.`}
+      </p>
+    </details>
+  );
+}
+
+/**
+ * Le tipologie di un comandante, dette senza numeri.
+ *
+ * Nessuna percentuale a video di proposito: una carta sola non porta il peso
+ * di un tema che nei mazzi veri si distribuisce su decine di carte, e un
+ * "58% Voltron" prometterebbe una precisione che i dati non hanno. Il
+ * punteggio serve a ordinare, l'etichetta a orientare.
+ */
+function ArchetypeTags({ verdict }: { verdict: ArchetypeVerdict | undefined }) {
+  if (!verdict) return null;
+  const { matches, hybrid, tribe } = verdict;
+  if (!matches.length && !tribe) {
+    return (
+      <div className="archs">
+        <span className="arch none" title="il Tagger non copre abbastanza questa carta: la tipologia si chiarira costruendo il mazzo">
+          tipologia non chiara da questa carta
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="archs">
+      {/* L'ibrido si annuncia prima delle etichette invece di infilare un "+"
+          dentro la prima: le due tipologie sono pari merito, non una
+          principale con un'appendice. */}
+      {hybrid && <span className="arch mix" title="i primi due sono troppo vicini per sceglierne uno: il mazzo e davvero entrambe le cose">ibrido</span>}
+      {matches.map((m, i) => (
+        <span key={m.key} className={`arch s-${m.strength}${i === 0 && !hybrid ? ' lead' : ''}`} title={m.def.blurb}>
+          {m.def.label}
+        </span>
+      ))}
+      {tribe && <span className="arch tribe" title="il comandante chiede un tipo di creatura preciso">tribale: {tribe}</span>}
+    </div>
+  );
+}
+
+function Pips({ mask }: { mask: number }) {
+  const cs = colorsOf(mask);
+  if (!cs.length) return <ManaText text="{C}" />;
+  return <>{cs.map((c) => <ManaText key={c} text={`{${c}}`} />)}</>;
+}
+
+/** Istogramma della curva. Serie unica: nessuna legenda, il titolo la nomina. */
+function Curve({ curve }: { curve: number[] }) {
+  const max = Math.max(1, ...curve);
+  return (
+    <div className="curve">
+      <div className="bars">
+        {curve.map((n, i) => (
+          <div key={i} className="bar">
+            <span className="n">{n}</span>
+            <div style={{ height: `${(n / max) * 100}%` }} />
+          </div>
+        ))}
+      </div>
+      <div className="axis">
+        {curve.map((_, i) => <span key={i}>{i === 7 ? '7+' : i}</span>)}
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * Da mazzo salvato a struttura mostrabile. Le statistiche NON sono conservate
+ * nel salvataggio: si ricalcolano ogni volta sull'indice corrente, cosi' un
+ * mazzo salvato mesi fa riflette le carte di oggi invece di una fotografia
+ * stantia. Le carte sparite dall'indice finiscono nelle note.
+ */
+function viewSaved(saved: SavedDeck, tagIndex: TagIndex): BuiltDeck | null {
+  const r = rehydrate(saved, BY_ID);
+  if (!r.commander) return null;
+
+  const keep = r.missing.length
+    ? [`${r.missing.length} carte non sono piu nell indice: potrebbero essere state rimosse o l indice e piu vecchio del mazzo`]
+    : [];
+
+  return restat({
+    commander: r.commander, spells: r.spells, lands: r.lands, basics: r.basics, keep,
+    bracketTarget: saved.bracket,
+  }, tagIndex);
+}
+
+export default function DecksView() {
+  const [owned, setOwned] = useState<OwnedCard[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [deck, setDeck] = useState<BuiltDeck | null>(null);
+  const [building, setBuilding] = useState(false);
+  const [savedDecks, setSavedDecks] = useState<SavedDeck[]>([]);
+  const [buildError, setBuildError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ deck: SavedDeck; action: 'rename' | 'delete' } | null>(null);
+  const [ai, setAi] = useState<AiSettings | null>(null);
+  const [plan, setPlan] = useState<AiPlan | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [seed, setSeed] = useState<Card | null>(null);
+  /**
+   * Il bracket a cui costruire. Il 3 e' il valore di partenza perche' e' il
+   * tavolo che la maggior parte dei giocatori ha in mente quando dice "un mazzo
+   * costruito bene": chi vuole il precon o la lista senza freni lo sposta.
+   */
+  const [bracket, setBracket] = useState<Bracket>(3);
+  /** La carta da cui e' nato il mazzo aperto: si mostra nel dettaglio. */
+  const [builtFrom, setBuiltFrom] = useState<Card | null>(null);
+  /**
+   * Quanti comandanti mostrare. La classifica li calcola tutti: il taglio e'
+   * solo per non aprire la schermata su cento schede. Si allarga a richiesta,
+   * un blocco alla volta, fino a esaurire le proposte.
+   */
+  const [shown, setShown] = useState(PAGE);
+  /** Lo stesso, per l'elenco dei comandanti a cui mancano ancora carte. */
+  const [shownShort, setShownShort] = useState(SHORT_PAGE);
+  /** La tipologia di mazzo scelta, o null per «tutte». */
+  const [archetype, setArchetype] = useState<ArchetypeKey | null>(null);
+  /**
+   * Le tipologie sono diciannove: tutte insieme riempiono dieci righe su un
+   * telefono e seppelliscono la lista dei mazzi. Se ne mostrano le piu'
+   * numerose, il resto a richiesta.
+   */
+  const [allArchetypes, setAllArchetypes] = useState(false);
+
+  // L'indice dei tag e' costoso da costruire e non cambia mai: una volta sola.
+  const tagIndex = useMemo(() => new TagIndex(TAGS, CARD_TAGS), []);
+
+  useEffect(() => {
+    (async () => {
+      const rows = await db.owned.toArray();
+      setOwned(rows
+        .map((r) => ({ card: cardById(r.o), qty: r.qty }))
+        .filter((x): x is OwnedCard => x.card !== undefined));
+      setSavedDecks(await listDecks());
+      setAi(await loadAiSettings());
+      setLoading(false);
+    })();
+  }, []);
+
+  const refreshSaved = useCallback(async () => setSavedDecks(await listDecks()), []);
+
+  // Tutti i comandanti possibili, non solo quelli mostrati: la classifica li
+  // calcola comunque tutti e poi taglia, quindi la ricerca non costa niente in
+  // piu' e non e' costretta a proporre solo i primi dodici.
+  const allOptions = useMemo(
+    () => (owned.length ? rankCommanders(owned, tagIndex, { assumeBasics: true }) : []),
+    [owned, tagIndex],
+  );
+
+  /**
+   * L'archetipo di ogni comandante, calcolato una volta sola. Serve sia ai
+   * distintivi sulle schede sia al filtro, e ricalcolarlo a ogni render con
+   * qualche centinaio di comandanti si sentirebbe.
+   */
+  const verdicts = useMemo(() => {
+    const map = new Map<string, ArchetypeVerdict>();
+    for (const o of allOptions) map.set(o.commander.o, classifyCommander(tagIndex, o.commander));
+    return map;
+  }, [allOptions, tagIndex]);
+
+  /**
+   * Le tipologie che esistono davvero in questa collezione, con quanti
+   * comandanti le reggono. Mostrare un filtro che non seleziona nulla e' un
+   * vicolo cieco: si offrono solo quelli che hanno almeno un candidato.
+   */
+  const availableArchetypes = useMemo(() => {
+    const tally = new Map<ArchetypeKey, number>();
+    let withTribe = 0;
+    for (const o of allOptions) {
+      const v = verdicts.get(o.commander.o);
+      if (!v) continue;
+      for (const m of v.matches) tally.set(m.key, (tally.get(m.key) ?? 0) + 1);
+      if (v.tribe) withTribe++;
+    }
+    const rows = ARCHETYPES
+      .filter((a) => a.key !== 'tribal' && (tally.get(a.key) ?? 0) > 0)
+      .map((a) => ({ key: a.key, label: a.label, blurb: a.blurb, count: tally.get(a.key)! }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    if (withTribe > 0) {
+      const t = ARCHETYPE_BY_KEY.get('tribal')!;
+      rows.push({ key: 'tribal', label: t.label, blurb: t.blurb, count: withTribe });
+    }
+    return rows;
+  }, [allOptions, verdicts]);
+
+  /** Un comandante rientra nella tipologia scelta? */
+  const inArchetype = useCallback((option: CommanderOption): boolean => {
+    if (!archetype) return true;
+    const v = verdicts.get(option.commander.o);
+    if (!v) return false;
+    return archetype === 'tribal' ? v.tribe !== null : v.matches.some((m) => m.key === archetype);
+  }, [archetype, verdicts]);
+
+  /**
+   * Ricerca su tutta la collezione, non sui soli comandanti: chi parte da una
+   * combo cerca la combo, e sapere in anticipo quale creatura leggendaria la
+   * regge e' esattamente il lavoro che sta chiedendo all'app.
+   */
+  const cardMatches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return owned
+      .map((o) => o.card)
+      .filter((c) => !isBasicLand(c) && `${c.n} ${c.it ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => (a.e ?? 1e9) - (b.e ?? 1e9))
+      .slice(0, 20);
+  }, [query, owned]);
+
+  /** La carta scelta e' essa stessa un comandante possibile? */
+  const seedAsCommander = useMemo(
+    () => (seed ? allOptions.find((o) => o.commander.o === seed.o) ?? null : null),
+    [seed, allOptions],
+  );
+
+  /** Chi puo' giocarla, ordinato per quanto la sfrutta. */
+  const starts = useMemo(
+    () => (seed ? commandersForCard(owned, seed, tagIndex, { limit: 8, assumeBasics: true }) : []),
+    [seed, owned, tagIndex],
+  );
+
+  /**
+   * Costruzione con l'assistente. Il mazzo che ne esce e' un mazzo normale:
+   * se la chiamata fallisce non si perde niente, resta il pulsante accanto.
+   */
+  const buildWithAi = useCallback(async (opt: CommanderOption, from?: Card | null) => {
+    if (!ai) return;
+    setAsking(opt.commander.o);
+    setBuildError(null);
+    setPlan(null);
+    try {
+      const res = await buildDeckWithAi(owned, opt.commander, tagIndex, ai, {
+        assumeBasics: true, seed: from ?? undefined, bracket,
+      });
+      setPlan(res.plan);
+      setBuiltFrom(from ?? null);
+      setDeck(res.deck);
+    } catch (error) {
+      setBuildError(error instanceof Error ? error.message : 'L assistente non ha risposto.');
+    } finally {
+      setAsking(null);
+    }
+  }, [ai, owned, tagIndex, bracket]);
+
+  const build = useCallback((opt: CommanderOption, from?: Card | null) => {
+    setBuilding(true);
+    setBuildError(null);
+    setPlan(null);
+    // Cede il frame prima di ~400 ms di lavoro sincrono, cosi' il pulsante
+    // mostra lo stato "costruisco" invece di sembrare bloccato.
+    setTimeout(() => {
+      try {
+        setBuiltFrom(from ?? null);
+        setDeck(buildCommanderDeck(owned, opt.commander, tagIndex, {
+          assumeBasics: true,
+          bracket,
+          // La carta di partenza vale anche senza AI: chi la sceglie vuole
+          // quella carta in mazzo, non un consiglio su di essa.
+          pinned: from ? [from.o] : undefined,
+        }));
+      } catch (error) {
+        setBuildError(error instanceof Error ? error.message : 'Non riesco a costruire questo mazzo.');
+      } finally {
+        setBuilding(false);
+      }
+    }, 20);
+  }, [owned, tagIndex, bracket]);
+
+  if (loading) return <div className="pad"><div className="spinner" /></div>;
+
+  if (!owned.length && !savedDecks.length) return (
+    <div className="pad empty">
+      <h2>Nessuna carta</h2>
+      <p>Scansiona qualche carta e qui compariranno i mazzi che puoi costruire.</p>
+    </div>
+  );
+
+  if (deck) return (
+    <DeckDetail deck={deck} plan={plan} owned={owned} tagIndex={tagIndex} seed={builtFrom}
+      onBack={() => { setDeck(null); setPlan(null); setBuiltFrom(null) }} onSaved={refreshSaved} />
+  );
+
+  const aiOn = ai !== null && aiEnabled(ai);
+
+  // Le due liste si impaginano separatamente. Tagliando prima la classifica e
+  // dividendo dopo, una collezione con dodici comandanti gia' costruibili non
+  // mostrerebbe mai quelli a cui mancano poche carte -- che sono proprio
+  // l'informazione utile per capire cosa comprare.
+  // Con un filtro attivo l'ordine cambia: chi cerca "Voltron" vuole i
+  // comandanti piu' Voltron in cima, non i piu' compatibili in assoluto.
+  const filtered = archetype
+    ? allOptions
+        .filter(inArchetype)
+        .map((o) => ({ o, fit: commanderFitFor(tagIndex, o.commander, archetype) }))
+        .sort((a, b) =>
+          Number(b.o.buildable) - Number(a.o.buildable)
+          || b.fit - a.fit
+          || b.o.score - a.o.score)
+        .map((x) => x.o)
+    : allOptions;
+  const allReady = filtered.filter((o) => o.buildable);
+  const allShort = filtered.filter((o) => !o.buildable);
+  const ready = allReady.slice(0, shown);
+  const short = allShort.slice(0, shownShort);
+  const best = allOptions[0]?.score;
+
+  return (
+    <div className="decks">
+      <div className="dhead">
+        <h2>Mazzi</h2>
+        <span>{owned.reduce((a, o) => a + o.qty, 0).toLocaleString('it')} carte in collezione</span>
+      </div>
+
+      <div className="pills">
+        <span className="on">Commander</span>
+        <span className="off" title="il motore per i 60 carte non c-e ancora">Modern</span>
+        <span className="off" title="il motore per i 60 carte non c-e ancora">Legacy</span>
+      </div>
+
+      <div className="sechead"><span>Bracket</span><em>{BRACKET_RULES[bracket].name}</em></div>
+      <div className="brackets" role="radiogroup" aria-label="Bracket del mazzo">
+        {BRACKETS.map((b) => (
+          <button key={b} type="button" role="radio" aria-checked={b === bracket}
+            className={`chip${b === bracket ? ' on' : ''}`}
+            title={BRACKET_RULES[b].blurb} onClick={() => setBracket(b)}>
+            {b} · {BRACKET_RULES[b].name}
+          </button>
+        ))}
+      </div>
+      <p className="hint">{BRACKET_RULES[bracket].blurb} {bracketLimits(bracket)}</p>
+
+      <p className="notice">Le proposte includono terre base da aggiungere: le consideriamo disponibili anche se non le hai scansionate.</p>
+      <p className="hint">Il punteggio stima la compatibilità con la tua collezione, non la forza competitiva del mazzo.</p>
+      <ScoreLegend />
+
+      {availableArchetypes.length > 1 && (
+        <>
+          <div className="sechead">
+            <span>Tipologia di mazzo</span>
+            <em>{archetype ? ARCHETYPE_BY_KEY.get(archetype)?.label : 'tutte'}</em>
+          </div>
+          <div className="brackets archrow" role="radiogroup" aria-label="Tipologia di mazzo">
+            <button type="button" role="radio" aria-checked={archetype === null}
+              className={`chip${archetype === null ? ' on' : ''}`}
+              onClick={() => { setArchetype(null); setShown(PAGE); setShownShort(SHORT_PAGE); }}>
+              Tutte
+            </button>
+            {/* La scelta corrente resta sempre visibile anche quando cade
+                fuori dal taglio: sparirebbe proprio il chip attivo. */}
+            {availableArchetypes
+              .filter((a, i) => allArchetypes || i < ARCH_CHIPS || a.key === archetype)
+              .map((a) => (
+                <button key={a.key} type="button" role="radio" aria-checked={a.key === archetype}
+                  className={`chip${a.key === archetype ? ' on' : ''}`} title={a.blurb}
+                  onClick={() => {
+                    // Cambiando filtro si riparte dal primo blocco: restare a
+                    // "48 mostrati" su una lista che ora ne ha 9 confonderebbe.
+                    setArchetype(a.key === archetype ? null : a.key);
+                    setShown(PAGE); setShownShort(SHORT_PAGE);
+                  }}>
+                  {a.label} <b>{a.count}</b>
+                </button>
+              ))}
+            {availableArchetypes.length > ARCH_CHIPS && (
+              <button type="button" className="chip ghosty"
+                aria-expanded={allArchetypes}
+                onClick={() => setAllArchetypes((v) => !v)}>
+                {allArchetypes
+                  ? 'mostra meno'
+                  : `+${availableArchetypes.length - ARCH_CHIPS} altre`}
+              </button>
+            )}
+          </div>
+          <p className="hint">
+            {archetype
+              ? `${ARCHETYPE_BY_KEY.get(archetype)?.blurb} I comandanti sono ordinati da chi lo fa meglio.`
+              : 'Come vince il mazzo, non quanto è forte. Tocca una tipologia per vedere solo i comandanti che la reggono.'}
+          </p>
+        </>
+      )}
+      {!aiOn && (
+        <p className="hint">Con una chiave Gemini in Impostazioni puoi far scegliere a un modello il nucleo sinergico del mazzo.</p>
+      )}
+      {editing && <ActionDialog
+        title={editing.action === 'rename' ? 'Rinomina mazzo' : 'Elimina mazzo'}
+        initialName={editing.action === 'rename' ? editing.deck.name : undefined}
+        description={editing.action === 'delete' ? `Vuoi eliminare “${editing.deck.name}”? Le carte restano nella collezione.` : undefined}
+        confirmLabel={editing.action === 'rename' ? 'Salva nome' : 'Elimina mazzo'}
+        danger={editing.action === 'delete'} onClose={() => setEditing(null)}
+        onConfirm={async name => {
+          if (editing.action === 'rename') await renameDeck(editing.deck.id, name);
+          else await deleteDeck(editing.deck.id);
+          await refreshSaved();
+        }} />}
+      {savedDecks.length > 0 && (
+        <>
+          <div className="sechead"><span>I tuoi mazzi</span><em>{savedDecks.length}</em></div>
+          {savedDecks.map((sd) => {
+            const cmd = cardById(sd.commander);
+            return (
+              <div key={sd.id} className="saved">
+                <button className="open" onClick={() => {
+                  const v = viewSaved(sd, tagIndex);
+                  if (v) { setBuiltFrom(null); setDeck(v) }
+                  else setBuildError('Il comandante di questo mazzo non e piu nell indice.');
+                }}>
+                  {cmd && <img src={imageUrl(cmd)} alt="" loading="lazy" />}
+                  <span className="meta">
+                    <span className="nm">{sd.name}</span>
+                    <span className="tl">{cmd?.it || cmd?.n || 'comandante sconosciuto'} · {sd.spells.length + sd.lands.length + sd.basics.reduce((a, b) => a + b.count, 0) + 1} carte{sd.bracket ? ` · bracket ${sd.bracket}` : ''}</span>
+                  </span>
+                </button>
+<details className="deck-menu">
+                  <summary aria-label={`Azioni per ${sd.name}`}>•••</summary>
+                  <div className="deck-menu-items">
+                    <button onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setEditing({ deck: sd, action: 'rename' }); }}>Rinomina</button>
+                    <button className="danger" onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setEditing({ deck: sd, action: 'delete' }); }}>Elimina</button>
+                  </div>
+                </details>
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {!allOptions.length && (
+        <p className="hint">Nessuna creatura leggendaria nella collezione: senza comandante non si costruisce.</p>
+      )}
+
+      {buildError && <p role="alert" className="err">{buildError}</p>}
+
+      {allOptions.length > 1 && (
+        <div className="cmdsearch">
+          <label htmlFor="cmdq">Parti da una carta</label>
+          <input id="cmdq" type="search" value={query} spellCheck={false}
+            placeholder="comandante, combo, qualsiasi carta tua"
+            onChange={(e) => { setQuery(e.target.value); setSeed(null) }} />
+        </div>
+      )}
+
+      {/* Ricerca su tutta la collezione: il comandante e' solo un caso
+          particolare di carta da cui partire. */}
+      {query.trim() && !seed && (
+        <>
+          <div className="sechead">
+            <span>Risultati</span>
+            <em>{cardMatches.length ? `${cardMatches.length} cart${cardMatches.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
+          </div>
+          {!cardMatches.length && (
+            <p className="hint">
+              Nessuna carta con questo nome nella collezione. Qui si cerca solo fra le
+              carte che possiedi: scansionala e torna.
+            </p>
+          )}
+          <ul className="cardhits">
+            {cardMatches.map((c) => (
+              <li key={c.o}>
+                <button onClick={() => setSeed(c)}>
+                  <img src={imageUrl(c)} alt="" loading="lazy" />
+                  <span className="meta">
+                    <span className="nm">{c.it || c.n}</span>
+                    <span className="tl">{c.t}{isCommander(c) ? ' · puo comandare' : ''}</span>
+                  </span>
+                  <Pips mask={c.i} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {seed && (
+        <>
+          <div className="seedhead">
+            <img src={imageUrl(seed)} alt="" loading="lazy" />
+            <div className="meta">
+              <span className="nm">{seed.it || seed.n}</span>
+              <span className="tl">{seed.t}</span>
+            </div>
+            <button className="clear" aria-label="cambia carta" onClick={() => setSeed(null)}>×</button>
+          </div>
+
+          {seedAsCommander && (
+            <>
+              <div className="sechead"><span>Come comandante</span></div>
+              <CommanderCard option={seedAsCommander} aiOn={aiOn} top best={best}
+                verdict={verdicts.get(seedAsCommander.commander.o)}
+                busy={building || asking !== null} building={building}
+                askingThis={asking === seedAsCommander.commander.o}
+                onBuild={() => build(seedAsCommander)}
+                onBuildAi={() => buildWithAi(seedAsCommander)} />
+            </>
+          )}
+
+          <div className="sechead">
+            <span>{seedAsCommander ? 'Oppure in un mazzo di' : 'Comandanti che la sfruttano'}</span>
+            <em>{starts.length ? `${starts.length} propost${starts.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
+          </div>
+          {!starts.length && (
+            <p className="hint">
+              Nessun comandante della collezione puo giocarla: servirebbe qualcuno la cui
+              identita di colore contenga la sua.
+            </p>
+          )}
+          {starts.map(({ option, fit }, i) => (
+            <CommanderCard key={option.commander.o} option={option} aiOn={aiOn} best={best}
+              verdict={verdicts.get(option.commander.o)}
+              top={i === 0 && !seedAsCommander} fit={fit} seedName={seed.it || seed.n}
+              busy={building || asking !== null} building={building}
+              askingThis={asking === option.commander.o}
+              onBuild={() => build(option, seed)} onBuildAi={() => buildWithAi(option, seed)} />
+          ))}
+        </>
+      )}
+
+      {!query.trim() && !seed && ready.length > 0 && (
+        <>
+          <div className="sechead"><span>Pronti con terre base</span><em>{ready.length} di {allReady.length}</em></div>
+          {ready.map((o, i) => (
+            <CommanderCard key={o.commander.o} option={o} aiOn={aiOn} top={i === 0} best={best}
+              verdict={verdicts.get(o.commander.o)}
+              busy={building || asking !== null} building={building} askingThis={asking === o.commander.o}
+              onBuild={() => build(o)} onBuildAi={() => buildWithAi(o)} />
+          ))}
+          <MoreButton left={allReady.length - ready.length} step={PAGE}
+            onMore={() => setShown((n) => n + PAGE)} />
+        </>
+      )}
+
+      {!query.trim() && !seed && short.length > 0 && (
+        <>
+          <div className="sechead"><span>Servono altre carte</span><em>{short.length} di {allShort.length}</em></div>
+          {short.map((o) => (
+            <div key={o.commander.o} className="thin">
+              <img src={imageUrl(o.commander)} alt="" loading="lazy" />
+              <div className="meta">
+                <span className="nm">{o.commander.it || o.commander.n}</span>{o.commander.it && <span className="alt-name">{o.commander.n}</span>}
+                <span className="tl">{o.reasons.find((r) => r.startsWith('servono')) ?? `${o.poolSize} carte disponibili`}</span>
+              </div>
+              <Pips mask={o.commander.i} />
+            </div>
+          ))}
+          <MoreButton left={allShort.length - short.length} step={SHORT_PAGE}
+            onMore={() => setShownShort((n) => n + SHORT_PAGE)} />
+          <p className="hint">
+            Cercandoli per nome puoi costruire lo stesso: il mazzo restera incompleto e lo dira.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Un comandante candidato, con i suoi due modi di costruire. La stessa scheda
+ * serve la classifica e la ricerca: cercando un comandante si devono avere le
+ * stesse possibilita' di quelli proposti, altrimenti la ricerca sarebbe una
+ * vetrina invece di una scelta.
+ */
+function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy, building, askingThis, onBuild, onBuildAi }: {
+  option: CommanderOption;
+  aiOn: boolean;
+  /** Le tipologie di mazzo che questo comandante suggerisce. */
+  verdict?: ArchetypeVerdict;
+  top?: boolean;
+  /** Il punteggio del primo in classifica, per dire di quanto questo dista. */
+  best?: number;
+  /** Quanto sfrutta la carta di partenza, quando si parte da una carta. */
+  fit?: number;
+  seedName?: string;
+  busy: boolean;
+  /** Costruzione locale in corso: e' l'unica che blocca il thread e va detta. */
+  building: boolean;
+  askingThis: boolean;
+  onBuild: () => void;
+  onBuildAi: () => void;
+}) {
+  const c = option.commander;
+  return (
+    <div className={`cmdr${top ? ' top' : ''}`}>
+      <div className="row">
+        <img src={imageUrl(c)} alt="" loading="lazy" />
+        <div className="meta">
+          <span className="nm">{c.it || c.n}</span>{c.it && <span className="alt-name">{c.n}</span>}
+          <span className="tl">{c.t}</span>
+          <div className="ids"><Pips mask={c.i} />
+            <span>{option.poolSize} carte nei suoi colori</span></div>
+        </div>
+        <div className="score">
+          <b>{Math.round(option.score * 100)}</b>
+          <span>PUNTEGGIO</span>
+          <span className="band">{scoreBand(option)}</span>
+        </div>
+      </div>
+      <ArchetypeTags verdict={verdict} />
+      <ScoreBreakdown option={option} best={best} />
+      {(option.reasons.length > 0 || fit !== undefined) && (
+        <div className="why">
+          {fit !== undefined && (
+            <span className={fit >= 0.2 ? 'fit' : 'fit weak'}>
+              {fit >= 0.35 ? 'sfrutta' : fit >= 0.15 ? 'si sposa con' : 'la puo giocare'}
+              {seedName ? ` ${seedName}` : ' la carta scelta'}
+            </span>
+          )}
+          {/* La tribu' la dice gia' la riga delle tipologie, sopra: ripeterla
+              qui era la stessa informazione due volte nella stessa scheda. */}
+          {option.reasons
+            .filter((r) => !(verdict?.tribe && r.startsWith('tema tribale')))
+            .map((r) => <span key={r}>{r}</span>)}
+        </div>
+      )}
+      {!option.buildable && (
+        <p className="hint">Non arriva a 100 carte: il mazzo uscira incompleto e lo dichiarera nelle note.</p>
+      )}
+      <div className="ctarow">
+        <button className={top ? 'cta' : 'cta ghost'} disabled={busy} onClick={onBuild}>
+          {building ? 'Costruisco…' : top ? 'Costruisci il mazzo' : 'Costruisci'}
+        </button>
+        {aiOn && (
+          <button className="cta ai" disabled={busy} onClick={onBuildAi}>
+            {askingThis ? 'Chiedo all AI…' : 'Costruisci con l AI'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Il bracket del mazzo aperto. Mostra il bracket *calcolato*, non quello
+ * richiesto: sono la stessa cosa quasi sempre, e quando non lo sono -- un
+ * comandante che e' lui stesso un Game Changer, una carta rimessa a mano --
+ * l'unica informazione utile e' quella vera, con la richiesta accanto.
+ */
+function BracketBlock({ deck, onOpen }: { deck: BuiltDeck; onOpen: (c: Card) => void }) {
+  const { bracket, target, counts } = deck.bracket;
+  const rule = BRACKET_RULES[bracket];
+  // In rosso solo quando il mazzo *supera* il bracket chiesto. Restare piu' in
+  // basso non e' un errore -- e' un mazzo che al tavolo passa lo stesso -- e il
+  // 5 non e' distinguibile dal 4 contando le carte, quindi segnalarlo ogni volta
+  // sarebbe un allarme che non vuol dire niente.
+  const off = target !== undefined && bracket > target;
+  const categories = (Object.keys(CATEGORY_LABEL) as BracketCategory[])
+    .filter((cat) => counts[cat].length > 0);
+
+  return (
+    <div className="block">
+      <div className="bhead">
+        <span>Bracket</span>
+        <em className={off ? 'bad' : undefined}>
+          {bracket} · {rule.name}
+          {target !== undefined && target !== bracket ? ` (chiesto ${target})` : ''}
+        </em>
+      </div>
+      <p className="hint">{rule.blurb}</p>
+      {categories.length === 0 && (
+        <p className="hint">Nessuna carta delle categorie che i bracket contano.</p>
+      )}
+      {categories.map((cat) => (
+        <div key={cat} className="brk-cat">
+          <span className="lb">{CATEGORY_LABEL[cat]} <b>{counts[cat].length}</b></span>
+          <div className="facetrow">
+            {counts[cat].map((c) => (
+              <button key={c.o} type="button" className="chip" onClick={() => onOpen(c)}>
+                {c.it || c.n}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <p className="hint">{COMBO_CAVEAT}.</p>
+    </div>
+  );
+}
+
+interface DetailProps {
+  deck: BuiltDeck;
+  plan: AiPlan | null;
+  /** La carta da cui e' partita la costruzione, quando ce n'era una. */
+  seed: Card | null;
+  owned: OwnedCard[];
+  tagIndex: TagIndex;
+  onBack: () => void;
+  onSaved: () => void;
+}
+
+function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, onSaved }: DetailProps) {
+  const [list, setList] = useState(false);
+  const [savedMsg, setSavedMsg] = useState('');
+  const [inspect, setInspect] = useState<Card | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ ok: boolean; text: string } | null>(null);
+  // Il mazzo modificato vive qui: quello ricevuto resta il punto di partenza a
+  // cui "Annulla modifiche" riporta.
+  const [deck, setDeck] = useState(built);
+  const [picking, setPicking] = useState<{ card: Card | null; alternatives: Alternative[] } | null>(null);
+  useEffect(() => { setDeck(built); setSavedMsg('') }, [built]);
+
+  const edited = deck !== built;
+
+  // Il pool serve solo quando si modifica, ma calcolarlo costa poco rispetto
+  // alla costruzione ed evita di rifarlo a ogni scambio.
+  const pool = useMemo(
+    () => poolFor(owned, deck.commander, { assumeBasics: true }),
+    [owned, deck.commander],
+  );
+
+  const openPicker = useCallback((card: Card | null) => {
+    // Con `card` a null si riempie uno slot libero: le alternative sono quelle
+    // della prima carta rimasta, cioe' semplicemente le migliori disponibili.
+    const reference = card ?? deck.spells[0] ?? deck.commander;
+    setPicking({ card, alternatives: alternativesFor(reference, deck, pool, tagIndex, 14) });
+  }, [deck, pool, tagIndex]);
+
+  const apply = useCallback((next: BuiltDeck) => {
+    setDeck(next);
+    setSavedMsg('');
+    setPicking(null);
+  }, []);
+
+  const total = deckTotal(deck);
+  const landTotal = deck.lands.length + deck.basics.reduce((a, b) => a + b.count, 0);
+
+  // Le terre base non stanno fra le carte: si aggiungono al conteggio terre a
+  // mano, altrimenti il riepilogo mostrerebbe meno terre di quante ce ne sono.
+  const composition = useMemo(() => {
+    // Il comandante e' incluso: il riepilogo sta accanto alla casella "100
+    // totale" e deve sommare a quella, non a 99.
+    const cards = [deck.commander, ...deck.spells, ...deck.lands].map((card) => ({ card, qty: 1 }));
+    const types = countByType(cards);
+    const basics = deck.basics.reduce((a, b) => a + b.count, 0);
+    if (basics) {
+      const land = types.find((t) => t.key === 'land');
+      if (land) land.count += basics;
+      else types.push({ key: 'land', label: 'Terre', count: basics });
+    }
+    return { types, tribes: countByTribe(cards, { min: 3, limit: 6 }) };
+  }, [deck]);
+  const incomplete = total !== 100;
+
+  const copy = useCallback(async () => {
+    const lines = [
+      `1 ${deck.commander.n}`,
+      ...deck.spells.map((c) => `1 ${c.n}`),
+      ...deck.lands.map((c) => `1 ${c.n}`),
+      ...deck.basics.map((b) => `${b.count} ${b.name}`),
+    ];
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopyResult({ ok: true, text: 'Lista copiata' });
+    } catch {
+      setCopyResult({ ok: false, text: 'Copia non riuscita. Apri la lista e riprova in un browser che consenta gli appunti.' });
+    }
+  }, [deck]);
+
+  return (
+    <div className="deck">
+      {saveOpen && <ActionDialog title="Salva mazzo" initialName={defaultDeckName(deck)} confirmLabel="Salva mazzo"
+        onClose={() => setSaveOpen(false)} onConfirm={async name => {
+          await saveDeck(deck, name); setSavedMsg('salvato'); onSaved();
+        }} />}
+      <div className="dtop">
+        <button className="back" onClick={onBack} aria-label="indietro">←</button>
+        <div className="who">
+          {incomplete && <span className="tl">Lista incompleta: {total}/100</span>}
+          <span className="nm">{deck.commander.it || deck.commander.n}</span>{deck.commander.it && <span className="alt-name">{deck.commander.n}</span>}
+          <span className="tl">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : ' · Mazzo salvato'}</span>
+          {seed && <span className="tl seedline">costruito attorno a {seed.it || seed.n}</span>}
+        </div>
+        <Pips mask={deck.commander.i} />
+      </div>
+
+      <div className="tiles">
+        <div><b>{deck.spells.length}</b><span>magie</span></div>
+        <div><b>{landTotal}</b><span>terre</span></div>
+        <div><b>{deck.avgMv.toFixed(1)}</b><span>mana medio</span></div>
+        <div><b className={total === 100 ? 'ok' : 'bad'}>{total}</b><span>totale</span></div>
+      </div>
+
+      {plan && (
+        <div className="block plan">
+          <div className="bhead">
+            <span>Piano dell assistente</span>
+            <em>{plan.kept} carte su {plan.requested}</em>
+          </div>
+          {plan.strategy && <p className="strategy">{plan.strategy}</p>}
+          {plan.combos.length > 0 && (
+            <ul className="combos">
+              {plan.combos.map((c) => (
+                <li key={c.cards.join('+')}>
+                  <b>{c.cards.join(' + ')}</b>
+                  <span>{c.how}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {plan.warnings.length > 0 && (
+            <ul className="warnings">{plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+          )}
+          <p className="hint">
+            Il nucleo lo ha scelto {plan.model}; curva, ruoli e terre restano del motore
+            locale. Le motivazioni compaiono accanto alle carte nella lista.
+          </p>
+        </div>
+      )}
+
+      <BracketBlock deck={deck} onOpen={setInspect} />
+
+      <div className="block">
+        <div className="bhead"><span>Curva di mana</span><em>{deck.spells.length} magie</em></div>
+        <Curve curve={deck.curve} />
+      </div>
+
+      <div className="block">
+        <div className="bhead"><span>Composizione</span></div>
+        <div className="facetrow">
+          {composition.types.map((t) => (
+            <span key={t.key} className="chip static">{t.label} <b>{t.count}</b></span>
+          ))}
+        </div>
+        {composition.tribes.length > 0 && (
+          <div className="facetrow">
+            {composition.tribes.map((t) => (
+              <span key={t.key} className="chip static tribe">{t.label} <b>{t.count}</b></span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="block">
+        <div className="bhead"><span>Copertura dei ruoli</span><em>
+          {ROLES.filter((r) => deck.roles[r].target > 0 && deck.roles[r].got >= deck.roles[r].target).length}
+          /{ROLES.filter((r) => deck.roles[r].target > 0).length} completi
+        </em></div>
+        {ROLES.filter((r) => deck.roles[r].target > 0).map((r) => {
+          const { got, target } = deck.roles[r];
+          const full = got >= target;
+          return (
+            <div key={r} className="meter">
+              <span className="lb">{ROLE_LABEL[r]}</span>
+              <div className="track">
+                <div className={full ? 'fill ok' : 'fill low'}
+                     style={{ width: `${Math.min(100, (got / target) * 100)}%` }} />
+              </div>
+              <span className={full ? 'v' : 'v low'}>{!full && <span aria-label="Sotto obiettivo">! </span>}{got}/{target}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      {deck.notes.length > 0 && (
+        <div className="notes">
+          <b>Indicazioni sul mazzo</b>
+          <ul>{deck.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+        </div>
+      )}
+
+      <div className="dactions deck-actions">
+        <button onClick={() => setSaveOpen(true)} disabled={savedMsg === 'salvato'}>
+          {savedMsg === 'salvato' ? 'Salvato' : 'Salva mazzo'}
+        </button>
+        <button onClick={copy}>Copia lista</button>
+        {edited && <button onClick={() => { setDeck(built); setPicking(null) }}>Annulla modifiche</button>}
+        <button className="primary" onClick={() => setList((v) => !v)}>
+          {list ? 'Nascondi le carte' : `Vedi la lista (${total}/100)`}
+        </button>
+      </div>
+
+      {savedMsg === 'salvato' && <p role="status" className="ok">Mazzo salvato</p>}
+      {inspect && <CardSheet card={inspect} onClose={() => setInspect(null)} />}
+      {copyResult && <p role={copyResult.ok ? 'status' : 'alert'} className={copyResult.ok ? 'ok' : 'err'}>{copyResult.text}</p>}
+
+      {list && total < 100 && (
+        <div className="freeslot">
+          <span>{100 - total} {100 - total === 1 ? 'slot libero' : 'slot liberi'}</span>
+          <button onClick={() => openPicker(null)}>Riempi</button>
+        </div>
+      )}
+
+      {list && (
+        <ul className="full">
+          <li className="grp">Comandante</li>
+          <CardRow c={deck.commander} onOpen={setInspect} />
+          <li className="grp">Magie ({deck.spells.length})</li>
+          {deck.spells.map((c) => (
+            <CardRow key={c.o} c={c} onOpen={setInspect} why={plan?.why.get(c.o)}
+              onReplace={() => openPicker(c)}
+              onRemove={() => apply(removeCard(deck, c, tagIndex))} />
+          ))}
+          <li className="grp">Terre ({landTotal})</li>
+          {deck.lands.map((c) => (
+            <CardRow key={c.o} c={c} onOpen={setInspect}
+              onReplace={() => openPicker(c)}
+              onRemove={() => apply(removeCard(deck, c, tagIndex))} />
+          ))}
+          {deck.basics.map((b) => (
+            <li key={b.name} className="basic"><span>{b.count}×</span> {b.name}</li>
+          ))}
+        </ul>
+      )}
+
+      {picking && (
+        <AlternativesDialog
+          target={picking.card}
+          alternatives={picking.alternatives}
+          onClose={() => setPicking(null)}
+          onPick={(card) => apply(picking.card
+            ? replaceCard(deck, picking.card, card, tagIndex)
+            : addCard(deck, card, tagIndex))}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Le alternative per uno slot. Sono sempre carte della collezione nei colori
+ * del comandante: la schermata non puo' proporre carte che non si possiedono.
+ */
+function AlternativesDialog({ target, alternatives, onPick, onClose }: {
+  target: Card | null;
+  alternatives: Alternative[];
+  onPick: (c: Card) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    ref.current?.showModal();
+    return () => { ref.current?.close(); previous?.focus() };
+  }, []);
+
+  return (
+    <dialog ref={ref} className="action-dialog picker" aria-labelledby="pick-title"
+      onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <h2 id="pick-title">{target ? `Al posto di ${target.it || target.n}` : 'Riempi lo slot'}</h2>
+      {!alternatives.length && <p>Non hai altre carte legali nei colori del comandante.</p>}
+      <ul className="alts">
+        {alternatives.map((a) => (
+          <li key={a.card.o}>
+            <button onClick={() => onPick(a.card)}>
+              <img src={imageUrl(a.card)} alt="" loading="lazy" />
+              <span className="meta">
+                <span className="nm">{a.card.it || a.card.n}</span>
+                <span className="tl">{a.card.t}</span>
+                {a.shared.length > 0 && (
+                  <span className="tl">stesso ruolo: {a.shared.map((r) => ROLE_LABEL[r]).join(', ')}</span>
+                )}
+              </span>
+              <span className="mv"><ManaText text={a.card.m} /></span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="dactions"><button autoFocus onClick={onClose}>Chiudi</button></div>
+    </dialog>
+  );
+}
+
+function CardRow({ c, why, onOpen, onReplace, onRemove }: {
+  c: Card;
+  why?: string;
+  onOpen?: (c: Card) => void;
+  onReplace?: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <li>
+      {/* Nome e immagine aprono la scheda con il testo della carta; i comandi
+          di sostituzione restano fuori dal bersaglio, altrimenti ogni tocco
+          per leggere finirebbe per modificare il mazzo. */}
+      <button className="inspect" onClick={() => onOpen?.(c)} disabled={!onOpen}
+        aria-label={`Dettagli di ${c.it || c.n}`}>
+        <img src={imageUrl(c)} alt="" loading="lazy" />
+        <span className="nm">
+          {c.it || c.n}{c.it && <small className="alt-name">{c.n}</small>}
+          {why && <small className="why-ai">{why}</small>}
+        </span>
+        <span className="mv"><ManaText text={c.m} /></span>
+      </button>
+      {onReplace && (
+        <span className="rowacts">
+          <button onClick={onReplace} aria-label={`Sostituisci ${c.n}`}>⇄</button>
+          <button onClick={onRemove} aria-label={`Togli ${c.n}`}>×</button>
+        </span>
+      )}
+    </li>
+  );
+}

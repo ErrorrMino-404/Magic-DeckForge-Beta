@@ -1,0 +1,32 @@
+{
+  "artboards": [
+    { "file": "Scansiona.dc.html", "x": 0, "y": 0, "w": 390, "h": 844 },
+    { "file": "Collezione.dc.html", "x": 470, "y": 0, "w": 390, "h": 844 },
+    { "file": "Main.dc.html", "x": 940, "y": 0, "w": 390, "h": 844, "title": "Mazzi" },
+    { "file": "Mazzo.dc.html", "x": 1410, "y": 0, "w": 390, "h": 844 }
+  ],
+  "annotations": [
+    {
+      "id": "palette",
+      "x": 470,
+      "y": -190,
+      "w": 390,
+      "text": "Colori WUBRG rifatti.\n\nLa palette precedente era indistinguibile per i daltonici: rosso e verde a distanza 3,4 (serve almeno 8). Le tinte Magic sono fisse, quindi la separazione viene dalla luminosita.\n\nOgni pastiglia porta anche la lettera: il colore non e mai l unico indizio."
+    },
+    {
+      "id": "fascia-titolo",
+      "x": 0,
+      "y": -190,
+      "w": 390,
+      "text": "Il tratteggio verde e la fascia che l OCR legge davvero: solo il titolo, non tutta la carta.\n\nMostrarla insegna all utente come inquadrare, e rende evidente il perche quando una lettura fallisce."
+    },
+    {
+      "id": "note-motore",
+      "x": 1410,
+      "y": -190,
+      "w": 390,
+      "text": "Il motore sa gia dire cosa manca: qui i suoi avvisi diventano il suggerimento di acquisto piu utile della schermata."
+    }
+  ],
+  "launch": { "view": "canvas" }
+}
