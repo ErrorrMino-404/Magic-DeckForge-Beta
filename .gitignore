@@ -1,0 +1,15 @@
+node_modules/
+dist/
+data/raw/
+data/build/
+app/public/data/
+*.local
+# Artefatti rigenerabili dalla pipeline: `npm run prebuild` li ricostruisce.
+# Il motore OCR e i modelli di lingua li scarica `pipeline/bundle-ocr.mjs`.
+app/public/tesseract/
+app/tsconfig.tsbuildinfo
+
+# Modelli Tesseract scompattati alla radice: nessun file del progetto li legge,
+# la pipeline usa le versioni .gz dentro app/public/tesseract.
+/eng.traineddata
+/ita.traineddata

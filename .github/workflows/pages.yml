@@ -31,10 +31,20 @@ jobs:
       # con "Resource not accessible by integration".
       - uses: actions/configure-pages@v5
 
-      # Il sito compilato sta nella root del repository.
+      # Il sito compilato sta nella root del repository, ma la root contiene
+      # anche i sorgenti (app/, pipeline/, design/): si pubblica solo il sito.
+      - name: Prepara il sito da pubblicare
+        run: |
+          mkdir -p _site
+          rsync -a \
+            --exclude '.git' --exclude '_site' \
+            --exclude 'app' --exclude 'pipeline' --exclude 'design' \
+            --exclude '.claude' --exclude '.github' --exclude 'README.md' --exclude 'docs' \
+            ./ _site/
+
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - id: deployment
         uses: actions/deploy-pages@v4

@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&display=swap">
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    a { color: #D08429; } a:hover { color: #E39A4A; }
+    * { box-sizing: border-box; }
+  </style>
+</helmet>
+
+<div style="width: 390px; height: 844px; background: #12100e; color: #f0ebe4; display: flex; flex-direction: column; overflow: hidden">
+
+  <!-- inquadratura -->
+  <div style="position: relative; height: 320px; background: #0a0908; flex-shrink: 0; overflow: hidden">
+    <div style="position: absolute; inset: 0; background: radial-gradient(circle at 50% 42%, #2a2521 0%, #131110 62%, #0a0908 100%)"></div>
+
+    <!-- riquadro guida: angoli invece di una cornice piena, meno invadente -->
+    <div style="position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 168px; height: 234px">
+      <div style="position: absolute; inset: 0; border-radius: 8px; background: linear-gradient(158deg, #3a2a20, #55372a 45%, #2b2119); border: 1px solid #4a3d33"></div>
+      <!-- fascia del titolo: e la sola parte che leggiamo -->
+      <div style="position: absolute; left: 5.5%; top: 4.2%; width: 78%; height: 7.5%; border: 1.5px dashed #6fbf73; border-radius: 3px; background: rgba(111,191,115,0.10)"></div>
+
+      <div style="position: absolute; left: -6px; top: -6px; width: 26px; height: 26px; border-left: 3px solid #D08429; border-top: 3px solid #D08429; border-radius: 6px 0 0 0"></div>
+      <div style="position: absolute; right: -6px; top: -6px; width: 26px; height: 26px; border-right: 3px solid #D08429; border-top: 3px solid #D08429; border-radius: 0 6px 0 0"></div>
+      <div style="position: absolute; left: -6px; bottom: -6px; width: 26px; height: 26px; border-left: 3px solid #D08429; border-bottom: 3px solid #D08429; border-radius: 0 0 0 6px"></div>
+      <div style="position: absolute; right: -6px; bottom: -6px; width: 26px; height: 26px; border-right: 3px solid #D08429; border-bottom: 3px solid #D08429; border-radius: 0 0 6px 0"></div>
+    </div>
+
+    <div style="position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 12px; color: #a09789">Allinea la carta dentro gli angoli</div>
+  </div>
+
+  <div style="flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+
+    <!-- cio che l OCR ha effettivamente letto -->
+    <div style="display: flex; align-items: center; gap: 10px; background: #1c1917; border: 1px solid #2f2a26; border-radius: 10px; padding: 9px 11px">
+      <div style="font-size: 10px; color: #8a8177; letter-spacing: 0.6px; flex-shrink: 0">LETTO</div>
+      <div style="flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #f0ebe4; letter-spacing: 0.3px">Lighming Bo1t</div>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6fbf73" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+
+    <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: #a09789">Quale carta è?</div>
+
+    <!-- candidati, ordinati per somiglianza -->
+    <div style="display: flex; flex-direction: column; gap: 7px">
+
+      <div style="display: flex; align-items: center; gap: 11px; background: #1c1917; border: 1px solid #4a3728; border-radius: 11px; padding: 9px 11px">
+        <div style="width: 34px; height: 47px; border-radius: 3px; background: linear-gradient(150deg, #7a2d1e, #c43b2e 60%, #e0674a); flex-shrink: 0"></div>
+        <div style="flex: 1; min-width: 0">
+          <div style="font-family: Spectral, Georgia, serif; font-size: 15px; font-weight: 600">Lightning Bolt</div>
+          <div style="display: flex; align-items: center; gap: 7px; margin-top: 4px">
+            <div style="width: 62px; height: 4px; background: #241f1a; border-radius: 3px; overflow: hidden"><div style="width: 79%; height: 100%; background: #D08429; border-radius: 3px"></div></div>
+            <span style="font-size: 11px; color: #D08429; font-weight: 700">79%</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 3px; align-items: center; flex-shrink: 0">
+          <span style="width: 19px; height: 19px; border-radius: 50%; background: #C43B2E; color: #ffffff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center">R</span>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 11px; background: #1c1917; border: 1px solid #2f2a26; border-radius: 11px; padding: 9px 11px">
+        <div style="width: 34px; height: 47px; border-radius: 3px; background: linear-gradient(150deg, #6b2a1c, #a8382c 60%, #cf5f45); flex-shrink: 0"></div>
+        <div style="flex: 1; min-width: 0">
+          <div style="font-size: 14px; color: #a09789">Lightning Dart</div>
+          <div style="display: flex; align-items: center; gap: 7px; margin-top: 4px">
+            <div style="width: 62px; height: 4px; background: #241f1a; border-radius: 3px; overflow: hidden"><div style="width: 64%; height: 100%; background: #8a8177; border-radius: 3px"></div></div>
+            <span style="font-size: 11px; color: #8a8177">64%</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 3px; flex-shrink: 0">
+          <span style="width: 19px; height: 19px; border-radius: 50%; background: #C43B2E; color: #ffffff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center">R</span>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 11px; background: #1c1917; border: 1px solid #2f2a26; border-radius: 11px; padding: 9px 11px">
+        <div style="width: 34px; height: 47px; border-radius: 3px; background: linear-gradient(150deg, #5e2a1e, #97382b 60%, #c05e46); flex-shrink: 0"></div>
+        <div style="flex: 1; min-width: 0">
+          <div style="font-size: 14px; color: #a09789">Lightning Rift</div>
+          <div style="display: flex; align-items: center; gap: 7px; margin-top: 4px">
+            <div style="width: 62px; height: 4px; background: #241f1a; border-radius: 3px; overflow: hidden"><div style="width: 64%; height: 100%; background: #8a8177; border-radius: 3px"></div></div>
+            <span style="font-size: 11px; color: #8a8177">64%</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 3px; flex-shrink: 0">
+          <span style="width: 19px; height: 19px; border-radius: 50%; background: #C43B2E; color: #ffffff; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center">R</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="flex: 1"></div>
+
+    <!-- ripiego manuale: l OCR non prende sempre -->
+    <div style="display: flex; align-items: center; gap: 9px; background: #1c1917; border: 1px solid #2f2a26; border-radius: 10px; padding: 12px 13px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8a8177" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <span style="font-size: 13.5px; color: #8a8177">…o cerca il nome a mano</span>
+    </div>
+
+    <!-- otturatore -->
+    <div style="height: 52px; border-radius: 13px; background: #D08429; color: #221a08; font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#221a08" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      Scansiona
+    </div>
+  </div>
+
+  <!-- barra schede -->
+  <div style="display: flex; border-top: 1px solid #2f2a26; background: #1c1917; flex-shrink: 0">
+    <div style="flex: 1; padding: 13px 0 15px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #D08429; box-shadow: inset 0 2px 0 #D08429">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span style="font-size: 11px; font-weight: 600">Scansiona</span>
+    </div>
+    <div style="flex: 1; padding: 13px 0 15px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #a09789">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span style="font-size: 11px">Collezione</span>
+    </div>
+    <div style="flex: 1; padding: 13px 0 15px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #a09789">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 7v10l8 5 8-5V7z"/><path d="M12 22V12"/><path d="m4 7 8 5 8-5"/></svg>
+      <span style="font-size: 11px">Mazzi</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

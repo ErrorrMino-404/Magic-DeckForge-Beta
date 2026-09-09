@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "calls": 1,
+  "commander": "Dáin, Lord of the Iron Hills",
+  "total": 100,
+  "kept": 28,
+  "requested": 28,
+  "owned": true,
+  "singleton": true,
+  "colorIdentity": true,
+  "legalInLocalCatalog": true,
+  "bracket": {
+    "target": 3,
+    "detected": 3,
+    "counts": {
+      "gameChangers": 1,
+      "massLandDenial": 0,
+      "extraTurns": 0,
+      "tutors": 3
+    },
+    "violations": []
+  },
+  "strategy": "Il mazzo punta ad attivare il piu velocemente possibile la capacita Storied di Dáin giocando artefatti e leggendari a basso costo, tassando l'attacco degli avversari. Una volta stabilito il controllo del tabellone, vince travolgendo gli avversari tramite la sinergia tribale dei Nani, equipaggiamenti e potenziamenti di massa.",
+  "warnings": [
+    "Mancano chiusure istantanee o combo infinite di rapida esecuzione; la vittoria passa per la presenza sul campo e l'attacco di massa.",
+    "Il pool contiene pochi Nani lord diretti, rendendo necessario affidarsi ad artefatti ed equipaggiamenti per potenziare la squadra."
+  ],
+  "liveAttemptsTotal": 2,
+  "firstAttempt": {
+    "commander": "Captain N'ghathrod",
+    "total": 100,
+    "kept": 35,
+    "requested": 35
+  }
+}

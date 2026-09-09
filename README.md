@@ -5,7 +5,7 @@ e fatti costruire un mazzo Commander che usa solo quelle che possiedi davvero.**
 
 Funziona offline, in italiano e in inglese, senza account e senza server.
 
-### → [errorrmino-404.github.io](https://errorrmino-404.github.io/)
+### → [errorrmino-404.github.io/Magic-DeckForge-Beta](https://errorrmino-404.github.io/Magic-DeckForge-Beta/)
 
 | | | |
 |---|---|---|
@@ -50,7 +50,7 @@ l'app lo dichiara invece di far finta.
 
 ## Come si usa
 
-1. Aprire [errorrmino-404.github.io](https://errorrmino-404.github.io/) dal telefono
+1. Aprire [errorrmino-404.github.io/Magic-DeckForge-Beta](https://errorrmino-404.github.io/Magic-DeckForge-Beta/) dal telefono
    (Safari su iPhone, Chrome su Android).
 2. Aggiungerlo alla schermata Home: è una PWA, si installa come un'app.
 3. Al primo avvio restare online finché non compare **"Disponibile offline"**: da lì cataloghi e
@@ -62,14 +62,18 @@ versione l'app usa un ripiego in JavaScript e funziona lo stesso (vedi la nota t
 
 ## Cosa contiene questo repository
 
-Soltanto il **sito compilato**, cioè il contenuto di `<progetto>/app/dist`. Non ci sono
-sorgenti, non c'è il codice TypeScript/React, non c'è la pipeline che prepara i cataloghi da
-Scryfall: quel progetto vive in locale e non è pubblicato. Chi volesse modificare l'app deve
-partire da lì, non da qui.
+Il **progetto completo**: i sorgenti TypeScript/React dell'app, la pipeline che prepara i
+cataloghi da Scryfall, e il **sito compilato** che GitHub Pages pubblica. Il sito sta nella
+radice perche' il workflow lo carica da li'; i sorgenti vivono in `app/`, `pipeline/` e
+`design/` e non finiscono nel sito pubblicato.
 
 | Percorso | Cosa contiene |
 |---|---|
-| `index.html` | pagina d'ingresso, riferimenti a bundle e manifest |
+| `app/` | l'applicazione: `src/` (React + motore mazzi), `public/`, `vite.config.ts`, `package.json` |
+| `app/src/engine/` | il motore: `build.ts` (costruzione), `score.ts` (qualita e sinergia), `archetypes.ts` (tipologie), `bracket.ts`, `commander.ts`, `tagindex.ts` |
+| `pipeline/` | preparazione dei cataloghi Scryfall, bundling dell'OCR, e i test (`*.test.ts`) |
+| `design/` | i mockup delle schermate |
+| `index.html` | pagina d'ingresso del sito compilato, riferimenti a bundle e manifest |
 | `assets/` | bundle JS e CSS compilati da Vite (React, motore mazzi, UI) |
 | `data/` | indice carte e tag compressi: `cards.json.gz` (~5,4 MB) e `tags.json.gz` (~1 MB) |
 | `mana/` | simboli SVG dei costi di mana (84 file) |
@@ -80,8 +84,8 @@ partire da lì, non da qui.
 | `.github/workflows/pages.yml` | workflow che pubblica il sito su GitHub Pages a ogni push su `main` |
 | `.nojekyll` | disattiva Jekyll su GitHub Pages: senza, alcune cartelle verrebbero ignorate |
 
-Circa **18 MB** in 104 file: `tesseract/` ~11 MB, `data/` ~6,4 MB, `assets/` ~408 KB,
-`mana/` ~340 KB.
+`data/` e `tesseract/` alla radice sono gli stessi file che l'app scarica: la pipeline li
+riusa invece di ricostruirli, quindi ricompilare non richiede rete (vedi **Build**).
 
 ## Privacy
 
@@ -95,44 +99,566 @@ Circa **18 MB** in 104 file: `tesseract/` ~11 MB, `data/` ~6,4 MB, `assets/` ~40
   mazzi salvati o le immagini della fotocamera. La chiave resta in IndexedDB su quel
   dispositivo.
 
-## Come si aggiorna il sito
+## Build
 
-Si ricompila il progetto sorgente in locale e si ricopia qui il risultato:
+Richiede Node.js 22 o successivo (Node 24 consigliato per i test TypeScript).
 
-```powershell
-cd <progetto>\app
+```bash
+cd app
 npm ci
 npm run build
 ```
 
-Il progetto sorgente deve avere `base: '/Magic-DeckForge-Beta/'` in `vite.config.ts`: questo
-repository è un *project site*, servito da un sottopercorso e non dalla root del dominio. Con
-`base: '/'` il sito si pubblica ma resta bianco, perché `index.html` cerca i bundle in
-`errorrmino-404.github.io/assets/` invece che sotto `/Magic-DeckForge-Beta/`. Per lo stesso
-motivo i path assoluti scritti a mano nel codice (`/tesseract/`, `/mana/`) vanno costruiti con
-`import.meta.env.BASE_URL`, che Vite sostituisce con il `base` giusto.
+Il prebuild prepara cataloghi e OCR in `app/public/`, che non sono versionati. Li prende dalle
+copie gia' presenti nella radice (`data/*.gz`, `tesseract/*.traineddata.gz`): sono gli stessi
+file che il sito serve, quindi la prima build non deve scaricare nulla. Solo se mancano anche
+quelle parte la pipeline Scryfall, che richiede rete e circa 100 MB di download.
 
-Poi, in questa cartella:
+La build pronta da pubblicare e' in `app/dist`.
 
-1. Copiare il contenuto di `<progetto>/app/dist` sopra i file esistenti.
-2. **Togliere l'eventuale `CNAME`**: è un residuo di una pubblicazione su Surge e su GitHub
-   Pages, con un dominio non configurato, può rendere il sito irraggiungibile.
-3. Lasciare al loro posto `.nojekyll`, `.github/`, `docs/` e questo README.
-4. Commit e push:
+Per rigenerare esplicitamente i cataloghi dalla radice:
 
-```powershell
-git add -A
-git commit -m "Aggiorna sito compilato"
-git push
+```bash
+node pipeline/download.mjs
+node pipeline/build-index.mjs
+cd app && npm run build
 ```
 
-Il workflow `.github/workflows/pages.yml` pubblica da solo a ogni push su `main`, di norma entro
-un minuto. Lo stato della pubblicazione si vede nel tab Actions.
+La versione dei cataloghi precaricati e' gestita dal service worker insieme alla build: non c'e'
+una seconda cache permanente che nasconde gli aggiornamenti.
+
+## Come si aggiorna il sito pubblicato
+
+Il sito nella radice e' l'output di `app/dist`: si ricompila e si ricopia sopra.
+
+```bash
+cd app
+npm ci
+npm run build          # prebuild + tsc + vite build
+cd ..
+rm -rf assets mana
+cp -a app/dist/assets app/dist/mana .
+cp -a app/dist/index.html app/dist/sw.js app/dist/workbox-*.js app/dist/manifest.webmanifest .
+cp -a app/dist/icon-*.png .
+git add -A && git commit -m "Aggiorna sito compilato" && git push
+```
+
+`data/` e `tesseract/` cambiano solo quando si rigenerano i cataloghi: `app/dist` li contiene
+identici, quindi di norma non c'e' nulla da ricopiare.
+
+`vite.config.ts` ha `base: '/Magic-DeckForge-Beta/'`: questo repository e' un *project site*,
+servito da un sottopercorso e non dalla radice del dominio. Con `base: '/'` il sito si pubblica
+ma resta bianco, perche' `index.html` cerca i bundle in `errorrmino-404.github.io/assets/`
+invece che sotto `/Magic-DeckForge-Beta/`. Per lo stesso motivo i path assoluti scritti nel
+codice (`/tesseract/`, `/mana/`, i cataloghi) sono costruiti con `import.meta.env.BASE_URL`,
+che Vite sostituisce con il `base` giusto, e il manifest usa path relativi. Per pubblicare
+altrove basta `VITE_BASE=/altro/ npm run build`, senza toccare il file.
+
+Da non fare: lasciare un `CNAME` nella radice. E' un residuo di una pubblicazione su Surge e,
+con un dominio non configurato, puo' rendere il sito irraggiungibile.
+
+Il workflow `.github/workflows/pages.yml` pubblica da solo a ogni push su `main`, di norma
+entro un minuto. Carica solo il sito: `app/`, `pipeline/` e `design/` restano fuori
+dall'artefatto. Lo stato della pubblicazione si vede nel tab Actions.
 
 Il repository deve essere **pubblico**: GitHub Pages gratuito non serve siti da repository
-privati. Pages va inoltre attivato **una volta sola a mano**, in Settings → Pages → Source →
+privati. Pages va inoltre attivato **una volta sola a mano**, in Settings -> Pages -> Source ->
 *GitHub Actions*: il `GITHUB_TOKEN` del workflow puo' pubblicare su un sito Pages esistente, ma
 non crearlo.
+
+## Usarla sull'iPhone
+
+1. Aprire il sito pubblicato (https://errorrmino-404.github.io/Magic-DeckForge-Beta/), oppure
+   pubblicare il contenuto di `app/dist` su un sito HTTPS con certificato valido, al percorso
+   che corrisponde al `base` con cui e' stato compilato.
+2. Aprire il sito in Safari e aggiungerlo alla schermata Home.
+3. Aprire DeckForge dall'icona e mantenere la connessione fino a “Disponibile offline”.
+4. Premere “Avvia fotocamera”, consentire l'accesso e inquadrare il titolo.
+5. Premere “Scansiona”, verificare il candidato e toccarlo per salvarlo.
+6. Provare la modalita aereo: chiudere e riaprire l'app, poi scansionare di nuovo.
+
+Occupazione misurata (18 file precaricati):
+
+| | su disco | in cache |
+|---|---|---|
+| Codice dell'app | ~300 KB | ~300 KB |
+| Indice carte + tag | 4,5 MB | 13,7 MB |
+| Motore OCR (SIMD e non) | 7,5 MB | 7,5 MB |
+| Modello lingua inglese | 1,9 MB | 3,9 MB |
+| **Totale** | **14,7 MB** | **~25 MB** |
+
+I due valori divergono per i file `.gz`: se l'host li serve con `Content-Encoding: gzip`
+il browser li scompatta e mette in cache la versione espansa; servendoli come file opachi
+restano compressi. Il codice gestisce entrambi i casi annusando i magic byte del gzip.
+
+Quando il `.gz` arriva opaco tocca all'app scompattarlo, e li' c'e' un terzo caso che
+si vede solo pubblicando: **`DecompressionStream` non esiste su Safari iOS prima della
+16.4**. In locale non si manifesta -- il server di sviluppo imposta `Content-Encoding` e
+il browser fa da solo -- mentre GitHub Pages e Surge servono il file grezzo, e su quei
+telefoni l'indice non si caricava affatto. `decodeCatalog` prova nell'ordine: JSON gia'
+in chiaro, `DecompressionStream` nativo, e infine un decompressore in JavaScript
+(`fflate`) caricato con un import dinamico, cosi' quei 4 KB li scarica soltanto chi ne
+ha bisogno. I tre rami sono coperti da `pipeline/catalog-load.test.ts`.
+
+Il caricamento legge il corpo a pezzi e mostra i MB scaricati: 5,4 MB su rete mobile
+sono decine di secondi, e una schermata ferma su "Carico l'indice carte..." non si
+distingue da un blocco.
+
+Del motore OCR bastano i `.wasm.js`: sono gli unici nomi che `worker.min.js` richiede e
+incorporano il binario in base64. Copiare anche i `.wasm` nudi aggiungeva 5,5 MB inutili.
+
+Offline verificato spegnendo il server e ricaricando: l'app si avvia, costruisce un mazzo
+da 100 carte e tutte le risorse rispondono, mentre un URL mai visitato fallisce.
+
+Il PC non deve rimanere acceso dopo il download. La rete serve per installazione, aggiornamenti e miniature mai caricate.
+I nomi, il testo, il riconoscimento e la generazione mazzi restano locali.
+L'OCR carica i modelli inglese e italiano insieme e il matcher cerca in entrambe le lingue: 28.671 delle 30.803 carte dell'indice hanno il nome italiano stampato. I frame molto vecchi restano da verificare su carte fisiche.
+
+L'hosting serve solo file statici: non richiede container, Mac o Apple Developer Program.
+Se si usa un server proprio basta un server statico con HTTPS, eventualmente un singolo container.
+Non usare vite preview come server pubblico di produzione.
+Per hosting in sottocartella occorre adattare base, manifest e percorsi: la configurazione attuale usa la radice.
+
+## Prove locali
+
+```powershell
+cd app
+npm run dev:https
+# Build di produzione (service worker attivo)
+npm run build
+npm run preview:https
+```
+
+Lo script funziona anche su Windows. Il certificato generato e autofirmato: non basta ignorare l'avviso per considerare affidabile una prova PWA su iPhone.
+Per la prova reale usare HTTPS con certificato attendibile. La modalita dev non installa il service worker.
+
+## Tipi e tribu
+
+`app/src/card-facets.ts` ricava tipo e tribu' dalla riga di tipo, che l'indice
+tiene in inglese: e' l'unica forma che Scryfall garantisce su ogni stampa,
+mentre quella tradotta esiste solo per le carte davvero stampate in italiano.
+Le etichette le traduciamo noi, sono una manciata e non cambiano mai.
+
+Due regole che vale la pena conoscere perche' non sono ovvie:
+
+- **La terra vince su tutto.** Una "Artifact Land" si gioca come terra e nelle
+  liste conta fra le terre, non fra gli artefatti. Deve concordare con
+  `isLandCard` del motore, altrimenti il riepilogo per tipo contraddirebbe il
+  conteggio terre mostrato nello stesso schermo.
+- **La tribu' non dipende dal tipo principale.** Una "Land Creature - Dryad"
+  conta fra le terre per la composizione, ma resta una Driade per le tribu':
+  chi costruisce tribale la vuole vedere.
+
+Nella Collezione i tipi e le tribu' sono filtri componibili, e i conteggi
+restano quelli dell'intera collezione anche a filtro attivo: altrimenti
+scegliendo "Creature" sparirebbero le altre voci e non si tornerebbe indietro.
+
+Nel dettaglio del mazzo compare la composizione, comandante incluso, cosi'
+somma alle 100 carte mostrate accanto.
+
+## Scheda carta
+
+Toccare una carta - nella collezione o nella lista di un mazzo - apre una scheda
+con immagine, costo, tipo, **testo delle regole**, ruoli coperti, tribu',
+legalita' e rank EDHREC.
+
+Il testo compare nella lingua stampata sulla carta quando c'e', con l'originale
+inglese a un tocco: e' l'inglese che fa fede quando si discute una regola.
+26.050 carte su 30.803 hanno il testo italiano; costa **1,47 MB** sull'indice
+(da 4,88 a 6,35 MB), preso dal campo `printed_text` di Scryfall.
+
+Nota: l'immagine mostrata e' quella della stampa inglese, perche' l'indice tiene
+un solo id di stampa per carta. L'illustrazione e' identica, cambia solo il nome
+stampato sopra.
+
+`pipeline/fetch-it-names.mjs` preferisce le stampe che *hanno* il testo: quelle
+vecchie spesso non lo riportano, e prendendo la prima che capita migliaia di
+carte restavano mute solo per l'ordine del file.
+
+## Mazzi salvati
+
+Un mazzo salvato contiene **solo oracle_id**, mai copie delle carte: l'indice si
+aggiorna (set nuovi, legalita' che cambiano) e un mazzo deve riflettere l'indice
+corrente, non una fotografia del giorno in cui fu costruito. Curva, ruoli e
+medie si ricalcolano all'apertura.
+
+Il prezzo e' che una carta puo' sparire dall'indice. `rehydrate()` lo dice
+invece di far finta di niente: le carte assenti finiscono nelle note del mazzo.
+
+Tabella `decks` in IndexedDB (schema v3), indicizzata per `updatedAt` cosi'
+l'elenco esce ordinato senza riordinare in memoria. Massimo 500 mazzi.
+
+## Collezione e backup
+
+I dati dell'utente sono in IndexedDB sul singolo dispositivo e sul singolo indirizzo del sito.
+Cambiare dominio non trasferisce automaticamente la collezione.
+Il backup e' in **versione 2** e contiene collezione **e mazzi**; i backup in versione 1, che avevano solo la collezione, restano importabili e vengono normalizzati con zero mazzi.
+Esportare periodicamente un backup JSON: cancellazione dei dati del browser, disinstallazione o pressione di spazio possono comportare perdita dei dati locali.
+La richiesta di storage persistente non garantisce un backup.
+
+## Scansione automatica
+
+L'app puo' scattare da sola quando la carta e' inquadrata bene. Far girare l'OCR
+su ogni fotogramma sarebbe insostenibile: una passata costa quasi un secondo e
+scalderebbe il telefono. Al suo posto `probeTitle()` ridisegna la sola fascia
+del titolo a 64x8 pixel e ne ricava tre numeri in frazioni di millisecondo:
+luminosita' media, contrasto ed energia dei bordi, piu' un'impronta a bassa
+risoluzione.
+
+L'OCR parte solo quando, per tre sonde consecutive (circa mezzo secondo):
+
+- l'inquadratura e' **ferma** — l'impronta cambia di poco fra una sonda e l'altra
+- e' **esposta** — ne' buia ne' bruciata, con contrasto sufficiente
+- contiene **testo** — l'energia dei bordi e' alta, cosa che un muro vuoto o
+  un'immagine mossa non producono mai
+- ed e' **cambiata** rispetto all'ultimo tentativo, altrimenti l'app riproverebbe
+  all'infinito sullo stesso fotogramma andato a vuoto
+
+Le soglie stanno tutte in `AUTO` dentro `app/src/scanner.ts` e sono coperte da
+`pipeline/autoscan.test.ts`. Sono tarate per fallire "chiuso": se sono troppo
+severe l'automatico non scatta e resta l'otturatore manuale, che e' un fastidio;
+se fossero troppo larghe brucerebbero un secondo di CPU ogni mezzo secondo.
+
+Il bordo del riquadro guida cambia colore e spessore man mano che le condizioni
+reggono, cosi' si capisce a colpo d'occhio se manca poco allo scatto o se
+qualcosa non va. L'automatico si disattiva col tasto tondo a destra
+dell'otturatore.
+
+## Carte in italiano
+
+Le carte stampate in italiano portano il nome tradotto, ed e' quello che l'OCR legge:
+*Fulmine* per Lightning Bolt, *Ira di Dio* per Wrath of God.
+
+`pipeline/fetch-it-names.mjs` attraversa in streaming il bulk `all_cards` di Scryfall
+(374 MB, l'unico con tutte le lingue) senza salvarlo su disco, e ne estrae la mappa
+oracle_id -> nome italiano. `build-index.mjs` la usa per aggiungere il campo `it` alle
+carte: costa 380 KB sull'indice del telefono.
+
+Il matcher indicizza entrambi i nomi e restituisce la carta una volta sola, con la lingua
+che ha combaciato meglio; l'interfaccia mostra il nome stampato e sotto quello inglese,
+che resta l'identita' con cui la carta viene salvata.
+
+```powershell
+node pipeline/fetch-it-names.mjs   # una tantum, poi si aggiorna da solo
+node pipeline/build-index.mjs
+```
+
+Senza quel file l'indice si costruisce lo stesso, solo in inglese.
+
+## Partire da una carta
+
+Il campo **"Parti da una carta"** cerca in tutta la collezione, non fra i soli
+comandanti: si sceglie la carta da cui si vuole partire -- una combo, una bomba,
+qualsiasi cosa -- e l'app risponde con i comandanti che possono giocarla.
+
+`commandersForCard` filtra con le stesse due regole del pool (legale in
+Commander, identita' di colore contenuta in quella del comandante) e ordina
+mettendo la **sinergia con la carta scelta** davanti alla qualita' generale del
+comandante. Al contrario si otterrebbero i soliti comandanti forti, che e'
+esattamente cio' che non si sta chiedendo: chi parte da una carta vuole chi la
+sfrutta.
+
+La carta scelta viene **fissata nel mazzo** (`pinned` di `buildCommanderDeck`),
+con o senza AI. Chi la sceglie vuole quella carta, non un consiglio su di essa:
+il motore la mette e costruisce il resto attorno, e la ricerca locale non puo'
+scambiarla via. Vale anche per le terre, che si tagliano per qualita' e
+sparirebbero in silenzio.
+
+Con l'assistente acceso la carta viene anche annunciata al modello per indice,
+con l'istruzione di costruirci attorno. Resta fissata comunque: se il modello si
+distrae, la carta e' in mazzo lo stesso.
+
+Se la carta scelta e' essa stessa una creatura leggendaria, compaiono entrambe
+le strade -- "come comandante" e "oppure in un mazzo di". La classifica dei
+dodici comandanti migliori resta quella di prima, quando non si sta cercando
+niente.
+
+## Assistente AI (opzionale, spento di default)
+
+Con una chiave Google AI Studio, DeckForge puo' chiedere a Gemini quale **nucleo
+sinergico** sfrutta meglio un comandante: combo, catene di effetti, carte che
+quel comandante rende molto piu' forti di quanto sembrino. Senza chiave la
+funzione non esiste, non parte nessuna chiamata e l'app resta quella di sempre.
+
+La chiave si inserisce in **Impostazioni** e vive in IndexedDB su quel
+dispositivo. DeckForge non ha un backend dove nasconderla: la chiave e' di chi
+usa l'app, e cancellare i dati del sito la cancella. `app/src/ai/gemini.ts` e'
+l'unico file che parla con la rete; il resto dell'app non sa che esista.
+
+Cosa esce dal telefono: il comandante e le carte candidate, nome e testo, cioe'
+dati pubblici di Scryfall. Non escono la collezione intera, i mazzi salvati ne'
+le immagini della fotocamera.
+
+### Perche' il modello non costruisce tutto il mazzo
+
+Curva, quote di ruolo, base di terre e le 100 carte esatte sono vincoli
+aritmetici con una risposta giusta: darli a un modello vuol dire ricevere ogni
+tanto un mazzo di 97 carte con quattro rimozioni. Combo e sinergie non lo sono,
+ed e' li' che il punteggio numerico non arriva. Quindi:
+
+1. si mandano al modello le migliori ~260 carte del pool, numerate;
+2. il modello risponde con **indici**, mai con nomi — un nome inventato somiglia
+   a un nome vero e passerebbe inosservato, un indice fuori intervallo si scarta
+   in una riga;
+3. gli indici diventano `pinned` per `buildCommanderDeck`, che riempie i restanti
+   ~60 slot con le sue regole e chiude la base di terre.
+
+Il mazzo che ne esce e' un `BuiltDeck` come tutti gli altri: si salva, si
+modifica e si esporta allo stesso modo. Se la chiamata fallisce non si perde
+niente, resta il pulsante "Costruisci il mazzo" accanto.
+
+Quante carte inviare e quante puo' sceglierne il modello si regolano in
+Impostazioni. Anche il nome del modello: cambiano piu' in fretta di questa app.
+
+## Modificare un mazzo
+
+Nella lista, ogni carta ha due tasti: **sostituisci** apre le alternative dello
+stesso ruolo prese dalla collezione, **togli** la rimuove e lascia lo slot
+libero, dichiarato in cima alla lista con un tasto "Riempi".
+
+Le alternative sono sempre e solo carte possedute e legali nell'identita' di
+colore del comandante: la schermata non puo' proporre carte che non hai. Sono
+ordinate per punteggio ma con quelle che coprono gli stessi ruoli davanti —
+sostituire una rimozione con una bomba da otto mana alza il punteggio e peggiora
+il mazzo.
+
+Curva, ruoli, media di mana e totale si ricalcolano a ogni scambio
+(`app/src/deck-edit.ts`): mostrare la curva di un mazzo che non esiste piu'
+sarebbe peggio che non mostrarla. Le fonti di mana no, e spariscono: le sa
+calcolare solo il costruttore, che conosce il pool intero, e un numero stantio
+e' peggio di nessun numero. "Annulla modifiche" riporta al mazzo di partenza.
+
+## Bracket
+
+I bracket sono la scala con cui Wizards ha reso dicibile "quanto tira" un mazzo
+prima di sedersi al tavolo. Nella schermata Mazzi si sceglie prima di costruire,
+e il motore costruisce **dentro** quel bracket.
+
+| | | Game Changer | terre rase | turni extra | ricerca carte |
+|---|---|---|---|---|---|
+| 1 | Esibizione | 0 | 0 | 0 | 0 |
+| 2 | Base | 0 | 0 | 1 | 2 |
+| 3 | Potenziato | 3 | 0 | 2 | 5 |
+| 4 | Ottimizzato | -- | -- | -- | 8 |
+| 5 | cEDH | -- | -- | -- | 12 |
+
+I limiti su Game Changer e distruzione di massa delle terre sono quelli
+ufficiali. "Pochi tutor", "niente catene di turni extra" nel testo di Wizards
+sono parole: le soglie che le traducono in numeri stanno in
+`app/src/engine/bracket.ts`, in chiaro, per poterle discutere senza rileggere il
+costruttore.
+
+**Il filtro agisce sul pool, non sul mazzo finito.** `filterForBracket` toglie le
+carte proibite prima che la selezione cominci: la ricerca locale scambia carte a
+ogni giro, e un controllo finale saprebbe solo bocciare il risultato senza saperlo
+riparare. Se nel pool non c'e' nulla di proibito, non c'e' scambio che possa
+introdurlo. Per i limiti a quota -- tre Game Changer, non zero -- si tengono le
+migliori per punteggio: il mazzo avra' i tre che gli servono davvero, non i primi
+tre incontrati.
+
+**Il comandante consuma quota come tutte le altre carte.** Se il comandante e' lui
+stesso un Game Changer, il bracket 1 e il 2 sono irraggiungibili: nessun filtro sul
+pool lo puo' togliere. Il mazzo si costruisce lo stesso e la violazione finisce
+nelle note, invece di stampare un'etichetta che il mazzo non merita.
+
+**Quello che non controlliamo, lo diciamo.** La quinta regola dei bracket bassi --
+niente combo infinite da due carte -- non e' verificabile: nell'indice non esiste
+un campo che dica quali coppie chiudono un loop, e dedurlo dal testo darebbe
+soprattutto falsi positivi. Ogni mazzo costruito per un bracket lo dichiara nelle
+note e nella scheda.
+
+Il bracket mostrato nel dettaglio e' quello **calcolato sulle carte**, non quello
+chiesto: si ricalcola a ogni modifica a mano e a ogni riapertura di un mazzo
+salvato, come la curva e i ruoli. Il bracket richiesto e' l'unica cosa che si
+salva insieme al mazzo. Un mazzo che finisce piu' in basso di quanto si chiedeva
+non e' un errore -- al tavolo passa lo stesso -- e non viene segnalato in rosso;
+solo superare il bracket chiesto lo e'.
+
+Contare le carte non distingue il 4 dal 5: hanno gli stessi limiti di lista, e la
+differenza sta nel piano di gioco. La classificazione quindi si ferma a 4, e con
+l'assistente AI acceso il bracket richiesto entra anche nel prompt, dove decide
+combo e velocita' del nucleo -- l'unica parte che un filtro non sa applicare.
+
+## Quote di ruolo, e perche' le contromagie sono un caso a parte
+
+`ROLE_TARGET` in `app/src/engine/build.ts` dice quante carte di ogni ruolo
+vorrebbe un mazzo sano: 10 ramp, 10 pescata, 8 rimozioni, 2 sweeper, 3
+protezioni, 2 tutor, 2 recuperi, 2 contromagie. Non sono vincoli, sono
+obiettivi: la selezione insegue le quote scoperte prima di riempire per
+punteggio, e cio' che manca diventa una penalita' nella funzione obiettivo.
+
+Le contromagie sono l'unica quota che dipende dal comandante. Chiederne due a
+un mazzo che non gioca blu significa dichiarare scoperto un ruolo che quel
+mazzo non potra' mai coprire: nella scheda comparirebbe per sempre
+"contromagie 0/2", e la penalita' diventerebbe una costante che sposta i
+punteggi fra mazzi di colori diversi senza dire niente su nessuno dei due.
+`roleTargetFor` azzera quindi la quota quando l'identita' del comandante non
+contiene il blu. Il nero qualche contromagia ce l'ha, ma e' il blu l'unico
+colore in cui contarci e' un piano invece di un incidente.
+
+La quota valeva zero fino alla revisione di settembre 2026, e non per una
+scelta: era il valore di partenza, mai discusso. Su un mazzo Dimir reale
+accenderla ha sostituito una carta di riempimento (Chameleon, Master of
+Disguise) con Drown in the Loch, e ha fatto **scendere** `deck.score` da 16,61
+a 16,44 -- il che dice piu' sul punteggio che sul mazzo: vedi la nota sotto.
+
+## Che cosa misura davvero il punteggio
+
+Due numeri diversi portano lo stesso nome e conviene non confonderli.
+
+Quello **visibile** e' il punteggio del comandante nella schermata Mazzi, 0-100,
+prodotto da `rankCommanders`: quattro voci pesate (qualita' media del pool 40%,
+sinergia 35%, copertura 15%, qualita' del comandante 10%). E' un giudizio sulla
+collezione, non sul mazzo.
+
+La frase accanto al numero -- "molto a tema", "carte forti, tema annacquato" --
+non viene dal numero: legge la sinergia e la qualita' media, cioe' le due voci
+che nomina. Ricavarla dal totale le confondeva, e il caso che lo ha reso
+evidente e' Faramir, Field Commander: terza sinergia di tutta la collezione di
+prova (0,29) e nonostante questo etichettato "costruibile, poco a tema", perche'
+il totale cadeva a 37. Le soglie (`A_TEMA`, `CARTE_FORTI` in `DecksView.tsx`)
+sono assolute e non percentili della collezione: una collezione povera non deve
+vedersi promuovere il suo comandante meno peggio.
+
+Quello **interno** e' `deck.score`, la funzione obiettivo che la ricerca locale
+massimizza. Non compare da nessuna parte nell'interfaccia, e `restat` lo azzera
+dopo una modifica a mano. E' bene che resti nascosto: somma i punteggi delle
+singole carte, e il punteggio di una carta e' per il 55% il suo rank EDHREC,
+cioe' quanto la carta e' giocata *nel formato in generale*, non quanto serve a
+*questo* mazzo. Un mazzo piu' coerente col suo comandante ma fatto di carte di
+nicchia prende meno punti di uno che infila piu' carte popolari: fra i due mazzi
+costruiti in revisione, quello con il nucleo scelto dall'assistente segnava 15,85
+contro 16,61 ed era il migliore da portare al tavolo.
+
+## Anche il troppo pesa
+
+Le quote di ruolo avevano solo un pavimento: `rolePenalty` contava i ruoli
+**scoperti** e ignorava quelli gonfiati. Finche' un ruolo restava sotto quota
+la selezione lo inseguiva; una volta raggiunta, riempirlo ancora non costava
+niente, e una carta che prende un bonus di sinergia vinceva ogni scambio della
+ricerca locale finche' ce n'erano in panchina.
+
+Su Principe Imrahil il Bello, che premia la seconda carta pescata, il mazzo
+usciva con **24 carte di pescata su una quota di 10**, e gli slot mangiati erano
+quelli di rimozione. Con il tetto (`ROLE_SURPLUS_SLACK`, una volta e mezza la
+quota) la pescata scende a 15 e la rimozione risale da 8 a 11 senza che nessuno
+gliel'abbia chiesto: erano gli slot che le erano stati portati via.
+
+Il tetto agisce in due punti diversi, e serve in entrambi:
+
+- nella **funzione obiettivo**, dove ogni carta oltre la soglia costa come una
+  mancante, cosi' la ricerca locale smette di accumulare;
+- nel **riempimento a punteggio**, che ora fa due passate -- la prima salta le
+  carte che sfonderebbero un ruolo gia' servito, la seconda riempie senza
+  vincoli, perche' cento carte vanno trovate e un ruolo gonfiato e' comunque
+  meglio di un mazzo incompleto.
+
+Resta un **freno, non un divieto**: se il guadagno di punteggio batte la
+penalita' la ricerca locale supera ancora la soglia, e questo e' voluto. Se le
+carte migliori di una collezione pescano tutte, un mazzo che pesca e' la
+risposta giusta e non un difetto. Il test in `pipeline/engine.test.ts` fissa
+percio' il limite che il codice garantisce davvero, il doppio della quota, che
+e' quanto il motore sfondava prima del freno.
+
+## Che cosa il motore riconosce come tribu'
+
+Una pedina non fa una tribu'. Principe Imrahil il Bello crea "1/1 white Human
+Soldier" ed e' lui stesso un Human Noble: `tribeOf` trovava il proprio tipo nel
+proprio testo e lo dichiarava tribale Umani. Siccome il bonus tribale vale +0,45
+su ogni carta di quel tipo, il mazzo usciva con **38 Umani su 63 magie**, e fra
+questi carte che col suo piano non c'entrano niente -- Vigilant Martyr prendeva
+0,45 di sinergia per il solo fatto di essere umana.
+
+Ora le clausole "create ... token" vengono tolte dal testo prima di cercare la
+tribu'. Il taglio si ferma al primo "token", cosi' Krenko, Mob Boss perde la
+creazione delle pedine e conserva "the number of Goblins you control", che e'
+un pagamento tribale vero: resta Goblin. Sul catalogo intero sparivano 128 tribu'
+inventate su 721, e ne restano 593.
+
+## Quando il comandante e la carta dicono la stessa cosa con parole diverse
+
+La sinergia e' un coseno sui tag: premia i tag **condivisi**. Funziona finche' due
+carte usano lo stesso vocabolario, e smette di funzionare proprio sui comandanti
+piu' interessanti. Imrahil ha il tag `second-draw-matters`; le carte che pescano
+davvero una seconda carta hanno `curiosity` e `repeatable-pure-draw`. Nessun tag
+in comune, sinergia 0,03: SP//dr, Piloted by Peni finiva 71esima nel pool e
+Biorganic Carapace 93esima, cioe' fuori dal mazzo, pur essendo esattamente le due
+carte che accendono l'abilita' del comandante a ogni colpo andato a segno.
+
+`PAYOFF_ENABLERS` in `app/src/engine/score.ts` e' il ponte: dice quali tag
+*fanno accadere* quello che un tag del comandante *aspetta*. Con il ponte le due
+carte salgono al 19esimo e 24esimo posto ed entrano entrambe in mazzo, e anche
+l'assistente AI le sceglie nel nucleo -- prima descriveva il mazzo come "un
+esercito di Umani potenziato da lord", ora come "pescare la seconda carta in ogni
+turno".
+
+La tabella e' corta e verificata a mano di proposito: una riga sbagliata gonfia
+un mazzo intero, e allungarla e' aggiungere righe, non cambiare codice.
+
+## Terre base: possedute o assunte?
+
+`buildCommanderDeck` e `rankCommanders` accettano `assumeBasics`.
+
+Con `true`, che e' quello che usa l'app, le terre base contano come illimitate: nessuno
+scansiona le proprie Pianure, e pretenderle in collezione farebbe risultare "non
+costruibile" quasi ogni comandante.
+
+Con `false` si usano solo quelle davvero possedute, comprese le Innevate e Wastes; il
+mazzo puo' allora restare sotto le 100 carte e lo dichiara nelle note.
+
+Le 100 carte sono una regola del formato, "33-39 terre" solo una buona pratica: quando il
+pool di magie non basta, il builder chiude con terre base e lo segnala.
+
+## Limiti
+
+- Solo Commander; Modern/Pioneer/Legacy non implementati.
+- L'assistente AI richiede rete e una chiave propria: e' l'unica parte non offline.
+- Le proposte del modello non sono verificate: le combo che descrive vanno lette,
+  non date per buone.
+- I mazzi salvati non si aggiornano da soli se la collezione cambia: vanno ricostruiti.
+- La generazione e euristica: il punteggio non misura la forza competitiva.
+- Dei bracket non si controllano le combo infinite da due carte: quel vincolo va verificato a mano.
+- Servono verifiche fisiche su iPhone, carte foil, riflessi e frame differenti.
+- Il catalogo e una fotografia delle legalita al momento della sua generazione.
+- Il test con testo sintetico misura la pipeline tecnica, non l'accuratezza su una collezione reale.
+
+## Test
+
+Dalla radice:
+
+```powershell
+node --experimental-strip-types pipeline/camera-geometry.test.ts
+node --experimental-strip-types pipeline/test-matcher.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/engine.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/owned-engine.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/backup.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/autoscan.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/decks-store.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/card-facets.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/ai.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/bracket.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/catalog-load.test.ts
+```
+
+`ai.test.ts` prova l'assistente senza rete e senza chiave: cosa mandiamo al
+modello e cosa accettiamo di ritorno. La chiamata HTTP non si prova; che una
+risposta inventata non possa mettere in mazzo una carta non posseduta, si'.
+Il giro completo con il bracket usa una `fetch` finta: si legge il prompt che
+sarebbe partito davvero e si controlla che il bracket sia annunciato e che le
+carte proibite non siano nemmeno nell'elenco inviato.
+
+`catalog-load.test.ts` prova il caricamento dell'indice nei tre modi in cui i dati
+possono arrivare al browser, togliendo `DecompressionStream` dal globale per simulare
+un Safari vecchio, e controlla che un `.gz` troncato sollevi un errore invece di
+restituire mezzo catalogo.
+
+`bracket.test.ts` prova i bracket su dati reali: che i riconoscitori non
+confondano una rimozione mirata con una distruzione di massa, che un mazzo
+costruito per un bracket ne rispetti i limiti sulla lista finita, che il filtro
+tenga le carte migliori dentro la quota, e che il bracket si ricalcoli dopo una
+modifica a mano e dopo la riapertura di un mazzo salvato.
+
+La suite browser, se disponibile, usa un profilo isolato e Playwright. Non modifica la collezione dell'utente.
 
 ## Come si spegne la pubblicazione
 
