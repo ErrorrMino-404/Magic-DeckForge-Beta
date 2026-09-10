@@ -595,6 +595,47 @@ turno".
 La tabella e' corta e verificata a mano di proposito: una riga sbagliata gonfia
 un mazzo intero, e allungarla e' aggiungere righe, non cambiare codice.
 
+## Il mazzo parte? (goldfish)
+
+Il punteggio dice quanto la collezione e' compatibile con un comandante. Non dice
+se il mazzo che ne esce **funziona**, che e' un'altra domanda: si tengono le mani
+che pesca, arriva il mana giusto, esce qualcosa da fare nei primi turni.
+
+`engine/goldfish.ts` risponde giocando il mazzo da solo qualche migliaio di volte
+e contando cosa succede. Mescola, pesca sette, applica il mulligan, e per ogni
+turno posa una terra, lancia il comandante appena puo', poi la rampa nei primi
+turni e la magia piu' cara che il mana consente.
+
+Non e' un motore di regole e non prova a esserlo: le magie si lanciano ma non
+fanno effetto, non c'e' avversario, non c'e' bersaglio. Si simulano il mana e la
+mano -- le due cose che l'indice sa davvero -- e il resto e' dichiarato nel
+referto, invece di essere finto. E' anche il difetto che conta: un mazzo
+costruito da una collezione fallisce quasi sempre sul mana o sulla curva, non su
+una sequenza di gioco sbagliata.
+
+Il mana colorato non si conta a occhio. Se il costo e' `{W}{U}` e in gioco ci
+sono una terra WU e una Pianura, un controllo ingenuo assegna la Pianura al pip
+bianco, lascia la terra WU al pip blu e conclude che si paga -- ma se assegna
+male l'ordine conclude di no. Il simulatore risolve un accoppiamento fra pip e
+fonti, cosi' la risposta non dipende dall'ordine in cui guarda le terre. Il
+generico si paga poi con la fonte meno versatile rimasta: spendere la bicolore e
+tenersi la base e' il modo di giocare male, e falserebbe in peggio i turni dopo.
+
+La voce piu' utile del referto e' la ripartizione dei turni fermi. Se in mano
+c'era qualcosa che con un paio di fonti in piu' si sarebbe lanciato, il difetto
+e' la base di terre -- quasi sempre il colore. Se invece tutto quel che restava
+costava molto piu' del mana disponibile, il difetto e' la curva: quelle carte non
+sarebbero uscite comunque. Sono due problemi diversi e si correggono in modi
+diversi, e distinguerli e' l'unica ragione per cui vale la pena simulare invece
+di contare le terre.
+
+Il referto porta anche il turno in cui il comandante scende, quante partite lo
+lasciano in zona di comando, la posa di terra per turno, il mana disponibile e il
+mana speso -- da confrontare con la curva -- e per ciascun ruolo il turno in cui
+la prima copia entra in gioco. Quest'ultima e' la copertura dei ruoli vista dal
+lato giusto: dieci rimozioni in lista non servono se la prima esce al settimo
+turno.
+
 ## Terre base: possedute o assunte?
 
 `buildCommanderDeck` e `rankCommanders` accettano `assumeBasics`.
@@ -638,6 +679,9 @@ node --experimental-transform-types --experimental-loader ./pipeline/ts-extensio
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/ai.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/bracket.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/catalog-load.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/archetypes.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/collection-filters.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/goldfish.test.ts
 ```
 
 `ai.test.ts` prova l'assistente senza rete e senza chiave: cosa mandiamo al
@@ -657,6 +701,17 @@ confondano una rimozione mirata con una distruzione di massa, che un mazzo
 costruito per un bracket ne rispetti i limiti sulla lista finita, che il filtro
 tenga le carte migliori dentro la quota, e che il bracket si ricalcoli dopo una
 modifica a mano e dopo la riapertura di un mazzo salvato.
+
+`goldfish.test.ts` prova il simulatore in tre modi. Il primo e' contro l'indice
+vero: il costo scomposto deve combaciare col mana value di tutte le
+ventinovemila carte a faccia singola. Il secondo e' il controllo che conta
+davvero -- si peggiora il mazzo in un modo solo per volta (meno terre, piu'
+terre e meno magie, curva tutta alta, terre del colore sbagliato) e si verifica
+che si muova la voce giusta del referto, e non le altre: un simulatore che
+restituisce sempre gli stessi numeri non misura niente. Il terzo e' l'accordo
+con il motore: il conteggio delle fonti per colore e la simulazione sono scritti
+in file diversi e non si conoscono, quindi quando concordano si sostengono a
+vicenda.
 
 La suite browser, se disponibile, usa un profilo isolato e Playwright. Non modifica la collezione dell'utente.
 

@@ -21,3 +21,7 @@ export {
   type ArchetypeKey, type ArchetypeDef, type ArchetypeMatch, type ArchetypeVerdict,
   type Strength,
 } from './archetypes';
+export {
+  goldfish, canPay, payWith, parseCost, manaAmount, entersTapped,
+  type GoldfishOpts, type GoldfishReport, type RoleTiming, type Cost,
+} from './goldfish';
