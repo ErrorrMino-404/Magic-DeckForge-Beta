@@ -6,8 +6,8 @@ import { deleteDeck, listDecks, rehydrate, renameDeck, saveDeck, defaultDeckName
 import {
   BRACKETS, BRACKET_RULES, CATEGORY_LABEL, COMBO_CAVEAT, ROLES, TagIndex, buildCommanderDeck,
   commandersForCard, deckTotal, isBasicLand, isCommander, poolFor, rankCommanders,
-  ARCHETYPES, ARCHETYPE_BY_KEY, classifyCommander, commanderFitFor,
-  type ArchetypeKey, type ArchetypeVerdict,
+  ARCHETYPES, ARCHETYPE_BY_KEY, classifyCommander, commanderFitFor, goldfish,
+  type ArchetypeKey, type ArchetypeVerdict, type GoldfishReport,
   type Bracket, type BracketCategory, type BuiltDeck, type CommanderOption,
   type OwnedCard, type Role, type ScorePart,
 } from '../engine';
@@ -266,6 +266,155 @@ function Curve({ curve }: { curve: number[] }) {
   );
 }
 
+
+/**
+ * Quante partite simula il pannello. Non duemila come nei test: qui gira sul
+ * telefono a ogni modifica del mazzo, e fra seicento e duemila le percentuali
+ * ballano di un paio di punti -- irrilevante per una fascia, mentre il tempo
+ * che costa non lo e'.
+ */
+const SIM_GAMES = 600;
+
+/**
+ * Il pannello che spiega il referto. Vive chiuso, come quello del punteggio:
+ * chi ha capito cosa misura non deve rileggerlo ogni volta.
+ */
+function GoldfishLegend({ report }: { report: GoldfishReport }) {
+  return (
+    <details className="scorehelp">
+      <summary>Che cosa vuol dire «{report.verdict}»?</summary>
+      <div className="scorehelp-body">
+        <p>
+          Il mazzo viene <b>giocato da solo</b> {report.games} volte: si mescola, si
+          pesca, si posa una terra per turno e si lancia quel che il mana consente,
+          per {report.turns} turni. Nessun avversario, e le magie non fanno effetto.
+        </p>
+        <p>
+          La frase viene da <b>quante partite lasciano il comandante in zona di
+          comando</b> entro il sesto turno. Le soglie non sono a occhio: girando il
+          simulatore su centocinquanta comandanti costruibili da una stessa
+          collezione, i valori si dividono così.
+        </p>
+        <ul className="scorebands">
+          <li><b>scende puntuale</b> — sotto il 10%: la base di terre lo regge.</li>
+          <li><b>scende quasi sempre</b> — fino al 20%, il caso più comune.</li>
+          <li><b>tarda spesso</b> — fino al 40%: si gioca, ma partendo indietro.</li>
+          <li><b>resta in zona di comando</b> — oltre il 40%: i colori non arrivano.</li>
+        </ul>
+        <p>
+          Conta soprattutto <b>quanti colori</b> chiede il comandante: su una base
+          fatta di terre base la mediana passa dall'8% con un colore al 40% con tre.
+          Non è un difetto della misura, è il prezzo vero di un mazzo multicolore
+          costruito con quel che si possiede.
+        </p>
+        <p>
+          I <b>turni fermi</b> si dividono in due, e le due metà si correggono in modi
+          opposti: se in mano c'era una magia che costava quanto il mana disponibile
+          e non è partita lo stesso, mancavano i <b>colori</b> — si aggiustano le
+          terre. Se invece costava più del mana che c'era, è la <b>curva</b> — si
+          aggiustano le carte.
+        </p>
+        <p>Quello che la simulazione <b>non</b> sa fare:</p>
+        <ul className="scorebands">
+          {report.caveats.map((c) => <li key={c}>{c}</li>)}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
+/** Barre per turno, stesso linguaggio della curva di mana. */
+function TurnBars({ values, label }: { values: number[]; label: string }) {
+  const shown = values.slice(1);
+  const max = Math.max(1, ...shown);
+  return (
+    <div className="curve turnbars">
+      <div className="bars">
+        {shown.map((n, i) => (
+          <div key={i} className="bar">
+            <span className="n">{n}</span>
+            <div style={{ height: `${(n / max) * 100}%` }} />
+          </div>
+        ))}
+      </div>
+      <div className="axis">
+        {shown.map((_, i) => <span key={i}>T{i + 1}</span>)}
+      </div>
+      <div className="axislabel">{label}</div>
+    </div>
+  );
+}
+
+/**
+ * Il referto: il mazzo parte? Sta accanto alla curva e alla copertura dei ruoli
+ * perche' e' la stessa domanda vista dall'altro lato -- non quante rimozioni ci
+ * sono in lista, ma a che turno esce la prima.
+ */
+function GoldfishPanel({ deck, tags }: { deck: BuiltDeck; tags: TagIndex }) {
+  const report = useMemo(
+    () => goldfish(deck, tags, { games: SIM_GAMES }),
+    [deck, tags],
+  );
+  const { commander, stuckOnColor, stuckOnCost } = report;
+  const rolesShown = report.roles.filter((r) => r.target > 0);
+
+  return (
+    <div className="block">
+      <div className="bhead">
+        <span>Il mazzo parte?</span>
+        <em>{report.games} partite simulate</em>
+      </div>
+
+      <div className="verdict">
+        <b>{report.verdict}</b>
+        <span>
+          {commander.median === null
+            ? <>il comandante non scende <b>mai</b> entro i primi {report.turns} turni</>
+            : commander.never === 0
+              ? <>il comandante scende <b>sempre</b>, al <b>turno {commander.median}</b></>
+              : <>il comandante scende al <b>turno {commander.median}</b>, ma nel{' '}
+                <b>{commander.never}%</b> delle partite non arriva a scendere</>}
+        </span>
+      </div>
+
+      <div className="meter">
+        <span className="lb">turni fermi</span>
+        <div className="track split">
+          <div className="fill low" style={{ width: `${stuckOnColor}%` }} />
+          <div className="fill warn" style={{ width: `${stuckOnCost}%` }} />
+        </div>
+      </div>
+      <p className="hint">
+        Dei turni senza una magia: <b className="k-color">{stuckOnColor}%</b> il mana
+        bastava ma non i colori, <b className="k-cost">{stuckOnCost}%</b> costava più
+        del mana disponibile.
+      </p>
+
+      <TurnBars values={report.manaByTurn} label="mana disponibile per turno" />
+      <TurnBars values={report.castByTurn} label="mana speso in magie per turno" />
+
+      {rolesShown.length > 0 && (
+        <>
+          <div className="bhead"><span>Quando esce il primo</span></div>
+          {rolesShown.map((r) => (
+            <div key={r.role} className="meter">
+              <span className="lb">{ROLE_LABEL[r.role]}</span>
+              <span className={r.never > 40 ? 'v low' : 'v'}>
+                {r.median === null ? 'mai' : `T${r.median}`}
+              </span>
+              <span className="rolenever">
+                {r.median !== null && r.never > 0
+                  && `non esce nel ${r.never}% delle partite`}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+
+      <GoldfishLegend report={report} />
+    </div>
+  );
+}
 
 /**
  * Da mazzo salvato a struttura mostrabile. Le statistiche NON sono conservate
@@ -1050,6 +1199,8 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, onSaved 
           );
         })}
       </div>
+
+      <GoldfishPanel deck={deck} tags={tagIndex} />
 
       {deck.notes.length > 0 && (
         <div className="notes">

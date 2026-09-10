@@ -22,6 +22,6 @@ export {
   type Strength,
 } from './archetypes';
 export {
-  goldfish, canPay, payWith, parseCost, manaAmount, entersTapped,
-  type GoldfishOpts, type GoldfishReport, type RoleTiming, type Cost,
+  goldfish, commanderBand, canPay, payWith, parseCost, manaAmount, entersTapped,
+  type GoldfishOpts, type GoldfishReport, type RoleTiming, type CommanderBand, type Cost,
 } from './goldfish';

@@ -636,6 +636,21 @@ la prima copia entra in gioco. Quest'ultima e' la copertura dei ruoli vista dal
 lato giusto: dieci rimozioni in lista non servono se la prima esce al settimo
 turno.
 
+Nella scheda del mazzo tutto questo diventa una frase piu' il numero che la
+regge, come per il punteggio: *scende puntuale*, *scende quasi sempre*, *tarda
+spesso*, *resta in zona di comando*. Le soglie non sono a occhio e non dividono
+la scala in quattro parti uguali: vengono dai quartili misurati da
+`pipeline/goldfish-calibrate.ts` su centocinquanta comandanti costruibili da una
+stessa collezione, e cadono a 10, 20 e 40. Quello che le muove di piu' e' quanti
+colori chiede il comandante -- mediana 8,5% su un colore, 14,3% su due, 40% su
+tre -- che non e' un difetto della misura ma il prezzo vero di un mazzo
+multicolore costruito con le terre che si possiedono.
+
+Non tutte le voci hanno una fascia, e non e' una dimenticanza. Il mulligan, per
+esempio, resta fra il 18 e il 22% su qualunque mazzo, perche' il motore chiude
+sempre fra 33 e 39 terre: una fascia su un numero che non varia sarebbe
+un'etichetta finta. Resta un numero, accanto agli altri.
+
 ## Terre base: possedute o assunte?
 
 `buildCommanderDeck` e `rankCommanders` accettano `assumeBasics`.
@@ -682,6 +697,7 @@ node --experimental-transform-types --experimental-loader ./pipeline/ts-extensio
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/archetypes.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/collection-filters.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/goldfish.test.ts
+node pipeline/goldfish-ui.cjs        # con `npm run preview` gia' avviato
 ```
 
 `ai.test.ts` prova l'assistente senza rete e senza chiave: cosa mandiamo al
@@ -712,6 +728,18 @@ restituisce sempre gli stessi numeri non misura niente. Il terzo e' l'accordo
 con il motore: il conteggio delle fonti per colore e la simulazione sono scritti
 in file diversi e non si conoscono, quindi quando concordano si sostengono a
 vicenda.
+
+`goldfish-ui.cjs` guarda il pannello nel browser vero, che e' l'unica cosa che
+typecheck e test del motore non vedono: un referto che stampa `NaN%` passerebbe
+tutto il resto e si romperebbe solo sotto gli occhi di chi lo usa. Il mazzo di
+prova -- una magia sola e novantotto Montagne sotto un comandante monorosso --
+e' scelto perche' separa le due voci: la base di terre e' perfetta, quindi il
+comandante deve scendere puntuale, ma in mano non c'e' niente da lanciare,
+quindi i turni fermi devono finire tutti sul costo e nessuno sul colore. Se le
+due meta' fossero scambiate, a occhio non si vedrebbe e questo mazzo lo grida.
+
+`goldfish-calibrate.ts` non e' un test: e' la misura da cui vengono le soglie
+delle fasce. Si rilancia quando si vogliono rivedere.
 
 La suite browser, se disponibile, usa un profilo isolato e Playwright. Non modifica la collezione dell'utente.
 

@@ -622,3 +622,29 @@ img.mana-symbol { display: inline-block; width: 1.2em; height: 1.2em; min-height
 .arch em { font-style: normal; color: var(--dim) }
 .arch.mix { border-color: #5a4632; color: var(--accent); text-transform: lowercase }
 .chip.ghosty { border-style: dashed; color: var(--accent) }
+
+/* --- Referto del goldfish -------------------------------------------------
+   Il verdetto in chiaro, il numero accanto: la stessa forma della fascia del
+   punteggio, perche' e' lo stesso patto con chi legge -- una frase che si
+   capisce, e sotto il dato che la giustifica. */
+.verdict { display: flex; flex-direction: column; gap: 3px }
+.verdict b { font-size: 14px }
+.verdict span { font-size: 12px; color: var(--dim); line-height: 1.5 }
+.verdict span b { font-size: 12px; color: var(--fg) }
+
+/* La barra dei turni fermi porta due colori perche' sono due difetti diversi,
+   non due gradi dello stesso: il colore si aggiusta con le terre, il costo con
+   le carte. */
+.meter .track.split { display: flex }
+.meter .fill.warn { background: var(--accent) }
+
+.turnbars .bars { height: 64px }
+.turnbars .axislabel { font-size: 10px; color: var(--dim); text-align: center; margin-top: 3px }
+
+.meter .rolenever { flex: 1; font-size: 10.5px; color: var(--dim); text-align: right }
+
+/* I due numeri della frase portano il colore della loro meta' di barra: senza,
+   la barra e' una striscia bicolore che non si sa come leggere, e aggiungere
+   una legenda per due sole voci costerebbe piu' spazio di quanto renda. */
+.hint b.k-color { color: var(--err) }
+.hint b.k-cost { color: var(--accent) }

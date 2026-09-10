@@ -54,13 +54,14 @@ export interface GoldfishReport {
   curve: number[];
   /** Per turno: percentuale di turni senza nemmeno una magia lanciata. */
   idleByTurn: number[];
-  /** Dei turni fermi: quota in cui in mano c'era qualcosa di quasi giocabile e
-   *  a mancare era il mana -- di solito il colore. E' un difetto della base di
-   *  terre. */
-  stuckOnMana: number;
-  /** Dei turni fermi: quota in cui il mana c'era ma in mano non c'era niente
-   *  alla sua portata. E' un difetto della curva o delle carte scelte. */
-  stuckOnCards: number;
+  /** Dei turni fermi: quota in cui il mana bastava ma i colori no. E' un
+   *  difetto della base di terre, e si corregge con le terre. */
+  stuckOnColor: number;
+  /** Dei turni fermi: quota in cui tutto quel che restava in mano costava piu'
+   *  del mana disponibile. E' la curva, e si corregge con le carte. */
+  stuckOnCost: number;
+  /** Come si legge il turno del comandante, dalla misura su collezioni vere. */
+  verdict: CommanderBand;
   commander: { median: number | null; byTurn: number[]; never: number };
   roles: RoleTiming[];
   /** Carte medie rimaste in mano a fine simulazione mai lanciabili. */
@@ -93,10 +94,32 @@ interface SimCard {
 }
 
 /**
- * Quanto mana in piu' si considera "a portata" per dire che un turno fermo e'
- * colpa delle terre e non della curva. Due fonti: un turno o due di attesa.
+ * Come si legge la percentuale di partite in cui il comandante non scende entro
+ * i turni simulati.
+ *
+ * Le soglie non sono scelte a mano: vengono da `pipeline/goldfish-calibrate.ts`,
+ * che gira il simulatore su centocinquanta comandanti costruibili da una stessa
+ * collezione realistica. Su quella misura i quartili cadono a 10,5 - 20 - 41,
+ * ed e' li' che stanno i tagli. Dividere la scala 0-100 in quattro parti uguali
+ * avrebbe messo quasi tutti i mazzi nella stessa fascia, cioe' non avrebbe detto
+ * niente -- lo stesso motivo per cui le fasce del punteggio non partono da 25.
+ *
+ * Il numero di colori del comandante e' quello che sposta di piu': mediana 8,5%
+ * su un colore, 14,3% su due, 40% su tre. Non e' un difetto della misura, e' il
+ * costo vero di un mazzo multicolore costruito su una base di terre base.
  */
-const REACH = 2;
+export type CommanderBand =
+  | 'scende puntuale'
+  | 'scende quasi sempre'
+  | 'tarda spesso'
+  | 'resta in zona di comando';
+
+export function commanderBand(never: number): CommanderBand {
+  if (never <= 10) return 'scende puntuale';
+  if (never <= 20) return 'scende quasi sempre';
+  if (never <= 40) return 'tarda spesso';
+  return 'resta in zona di comando';
+}
 
 const CAVEATS = [
   'Nessun avversario: niente rimozioni, contromagie o pressione sulla vita.',
@@ -282,7 +305,7 @@ export function goldfish(
   const landDrop = zero(), manaSum = zero(), castSum = zero(), idle = zero();
   const cmdByTurn = zero();
   let mulliganed = 0, openingSum = 0, cmdNever = 0, deadSum = 0;
-  let manaStuck = 0, cardStuck = 0, stuckTurns = 0;
+  let colorStuck = 0, costStuck = 0, stuckTurns = 0;
   const cmdTurns: number[] = [];
   const roleTurns: Record<Role, number[]> = Object.fromEntries(
     ROLES.map((r) => [r, [] as number[]]),
@@ -388,19 +411,25 @@ export function goldfish(
       }
       castSum[turn] += spent;
 
-      // --- turno fermo: la distinzione utile e' *perche'*. Se in mano c'e' una
-      // magia che con un paio di fonti in piu' si lancerebbe, il difetto e' la
-      // base di terre -- quasi sempre il colore. Se invece tutto quel che resta
-      // costa molto piu' del mana disponibile, il difetto e' la curva: quelle
-      // carte non sarebbero uscite comunque. Contare "una carta qualsiasi in
-      // mano" invece che "una carta alla portata" darebbe screw quasi sempre,
-      // che e' come non misurare niente.
+      // --- turno fermo: la distinzione utile e' *perche'*. Se in mano c'era una
+      // magia che costava quanto il mana disponibile e non si e' lanciata lo
+      // stesso, allora il mana c'era e mancavano i colori: si corregge con le
+      // terre. Se invece tutto quel che restava costava piu' del disponibile, e'
+      // la curva: quelle carte non sarebbero uscite comunque, e si corregge con
+      // le carte.
+      //
+      // Il confronto e' col mana disponibile esatto, non con un margine. Con un
+      // margine di due fonti la misura diceva "colpa del mana" nel 90% dei casi
+      // su qualunque mazzo (scarto interquartile 2,9 punti su centocinquanta
+      // comandanti): vera ma inutile, perche' non distingueva un mazzo
+      // dall'altro. Senza margine lo scarto sale a 17,5 e la mediana si siede
+      // vicino al 50%, cioe' la voce comincia a dire qualcosa.
       if (spent === 0) {
         idle[turn]++;
         stuckTurns++;
         const spells = hand.filter((c) => c.castable);
-        if (spells.some((c) => c.v <= sources.length + REACH)) manaStuck++;
-        else cardStuck++;
+        if (spells.some((c) => c.v <= sources.length)) colorStuck++;
+        else costStuck++;
       }
     }
 
@@ -424,8 +453,9 @@ export function goldfish(
     castByTurn: castSum.map(avg),
     curve: deck.curve.slice(),
     idleByTurn: idle.map(pct),
-    stuckOnMana: stuckTurns ? Math.round((manaStuck / stuckTurns) * 1000) / 10 : 0,
-    stuckOnCards: stuckTurns ? Math.round((cardStuck / stuckTurns) * 1000) / 10 : 0,
+    stuckOnColor: stuckTurns ? Math.round((colorStuck / stuckTurns) * 1000) / 10 : 0,
+    stuckOnCost: stuckTurns ? Math.round((costStuck / stuckTurns) * 1000) / 10 : 0,
+    verdict: commanderBand(pct(cmdNever)),
     commander: { median: median(cmdTurns), byTurn: cmdByTurn.map(pct), never: pct(cmdNever) },
     roles: ROLES.map((r) => ({
       role: r,

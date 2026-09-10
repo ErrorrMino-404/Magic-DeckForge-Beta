@@ -13,7 +13,7 @@ import { TagIndex } from '../app/src/engine/tagindex.ts';
 import { isLandCard, type OwnedCard } from '../app/src/engine/commander.ts';
 import { buildCommanderDeck, type BuiltDeck } from '../app/src/engine/build.ts';
 import {
-  goldfish, canPay, payWith, parseCost, manaAmount, entersTapped,
+  goldfish, commanderBand, canPay, payWith, parseCost, manaAmount, entersTapped,
 } from '../app/src/engine/goldfish.ts';
 
 let pass = 0, fail = 0;
@@ -230,9 +230,13 @@ check('il mazzo di prova ha davvero delle terre base',
     && r.mulliganRate >= 0 && r.mulliganRate <= 100);
 
   check('le due cause dei turni fermi si spartiscono il totale',
-    Math.abs(r.stuckOnMana + r.stuckOnCards - 100) < 0.5
-    || (r.stuckOnMana === 0 && r.stuckOnCards === 0),
-    `mana ${r.stuckOnMana} + carte ${r.stuckOnCards}`);
+    Math.abs(r.stuckOnColor + r.stuckOnCost - 100) < 0.5
+    || (r.stuckOnColor === 0 && r.stuckOnCost === 0),
+    `colore ${r.stuckOnColor} + costo ${r.stuckOnCost}`);
+
+  check('il verdetto sul comandante concorda col numero',
+    r.verdict === commanderBand(r.commander.never),
+    `${r.verdict} con ${r.commander.never}%`);
 
   check('la posa di terra al primo turno e frequente',
     r.landDrop[1] > 80, `${r.landDrop[1]}%`);
@@ -264,7 +268,7 @@ check('il mazzo di prova ha davvero delle terre base',
   check('i caveat sono dichiarati', r.caveats.length >= 4);
 
   console.log(`\n  [referto] mulligan ${r.mulliganRate}% · comandante T${r.commander.median}`
-    + ` · fermo per mana ${r.stuckOnMana}% / per carte ${r.stuckOnCards}%`);
+    + ` · ${r.verdict} · fermo per colore ${r.stuckOnColor}% / per costo ${r.stuckOnCost}%`);
   console.log(`  [referto] mana per turno ${r.manaByTurn.slice(1).join(' ')}`);
   console.log(`  [referto] lanciato per turno ${r.castByTurn.slice(1).join(' ')}`);
 }
@@ -335,9 +339,10 @@ section('5. il referto reagisce ai difetti del mazzo');
     (poor.commander.median ?? 99) >= (base.commander.median ?? 0)
     && poor.commander.never > base.commander.never,
     `mai: ${base.commander.never}% -> ${poor.commander.never}%`);
-  check('togliere terre sposta i turni fermi verso il mana',
-    poor.stuckOnMana > base.stuckOnMana,
-    `${base.stuckOnMana}% -> ${poor.stuckOnMana}%`);
+  check('togliere terre peggiora il verdetto sul comandante',
+    ['tarda spesso', 'resta in zona di comando'].includes(poor.verdict)
+    || poor.commander.never > base.commander.never,
+    `${base.verdict} -> ${poor.verdict}`);
 
   // (b) piu terre e meno magie: il mana c'e', ma non c'e' cosa farci.
   const flooded: BuiltDeck = {
@@ -346,9 +351,9 @@ section('5. il referto reagisce ai difetti del mazzo');
     basics: deck.basics.map((b) => ({ ...b, count: b.count + 5 })),
   };
   const rich = goldfish(flooded, tagIndex, { games: 600, seed: 11 });
-  check('annegare il mazzo di terre sposta i turni fermi verso le carte',
-    rich.stuckOnCards > base.stuckOnCards,
-    `${base.stuckOnCards}% -> ${rich.stuckOnCards}%`);
+  check('annegare il mazzo di terre non sposta la colpa sul colore',
+    rich.stuckOnColor <= base.stuckOnColor + 1,
+    `colore ${base.stuckOnColor}% -> ${rich.stuckOnColor}%`);
 
   // (c) curva alzata: stesso mana, ma non basta piu.
   const heavy: BuiltDeck = {
@@ -361,6 +366,12 @@ section('5. il referto reagisce ai difetti del mazzo');
     > base.idleByTurn.slice(1, 4).reduce((a, b) => a + b, 0),
     `${base.idleByTurn.slice(1, 4).join(' ')} -> ${slow.idleByTurn.slice(1, 4).join(' ')}`);
 
+  // (c-bis) curva alzata: se le carte in mano costano piu' del mana, la colpa
+  // dei turni fermi deve spostarsi sul costo, non sul colore.
+  check('una curva tutta alta sposta i turni fermi sul costo',
+    slow.stuckOnCost > base.stuckOnCost,
+    `costo ${base.stuckOnCost}% -> ${slow.stuckOnCost}%`);
+
   // (d) colori sbagliati: le terre ci sono ma non fanno i colori del comandante.
   const offColor: BuiltDeck = {
     ...deck,
@@ -372,6 +383,41 @@ section('5. il referto reagisce ai difetti del mazzo');
     && screwed.manaByTurn[4] > base.manaByTurn[4] - 1,
     `mai: ${base.commander.never}% -> ${screwed.commander.never}%,`
     + ` mana T4 ${base.manaByTurn[4]} -> ${screwed.manaByTurn[4]}`);
+
+  check('e la colpa dei turni fermi finisce sul colore, che e la causa vera',
+    screwed.stuckOnColor > base.stuckOnColor,
+    `colore ${base.stuckOnColor}% -> ${screwed.stuckOnColor}%`);
+}
+
+// =============================================================================
+// 5bis) Le fasce
+// =============================================================================
+// I tagli vengono dai quartili misurati su centocinquanta comandanti veri
+// (pipeline/goldfish-calibrate.ts): 10,5 - 20 - 41. Qui si fissano i confini,
+// cosi' se qualcuno li sposta senza rimisurare il test se ne accorge.
+section('5bis. le fasce del verdetto');
+{
+  check('sotto il primo quartile il comandante scende puntuale',
+    commanderBand(0) === 'scende puntuale' && commanderBand(10) === 'scende puntuale');
+  check('fino alla mediana scende quasi sempre',
+    commanderBand(10.1) === 'scende quasi sempre' && commanderBand(20) === 'scende quasi sempre');
+  check('fino al terzo quartile tarda spesso',
+    commanderBand(20.1) === 'tarda spesso' && commanderBand(40) === 'tarda spesso');
+  check('oltre il terzo quartile resta in zona di comando',
+    commanderBand(40.1) === 'resta in zona di comando'
+    && commanderBand(100) === 'resta in zona di comando');
+
+  // Il monocolore e il quadricolore della sezione 4bis devono cadere in fasce
+  // diverse, altrimenti la scala non separa i casi che deve separare.
+  const mono = goldfish(
+    buildCommanderDeck(
+      [...toOwned([card('Krenko, Mob Boss'), ...sample(nonLands, 900, mulberry32(4242)),
+        ...sample(nonBasicLands, 12, mulberry32(77))]),
+      ...BASICS.map((n) => ({ card: card(n), qty: 30 }))],
+      card('Krenko, Mob Boss'), tagIndex, { assumeBasics: true }),
+    tagIndex, { games: 400, seed: 11 });
+  check('un monocolore non finisce nella fascia peggiore',
+    mono.verdict !== 'resta in zona di comando', `${mono.verdict} (${mono.commander.never}%)`);
 }
 
 // =============================================================================
