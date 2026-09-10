@@ -28,6 +28,10 @@ Funziona offline, in italiano e in inglese, senza account e senza server.
   distruzione di massa delle terre, turni extra, densità di ricerca carte.
 - **Spiega le sue scelte**: copertura dei ruoli, curva, fonti di mana per colore, e cosa manca
   alla collezione per fare meglio.
+- **Dice se il mazzo parte, e lo fa provare.** Il mazzo viene giocato da solo seicento volte
+  per stimare a che turno scende il comandante e perché i turni restano fermi; accanto, un
+  pannello dove si pesca a mano — mulligan alla londinese, una terra per turno, la curva delle
+  carte che hai in quel momento — per tastare il mazzo invece di leggerne le statistiche.
 
 <p align="center">
   <img src="docs/bracket.png" alt="Il selettore dei bracket" width="380">
@@ -70,7 +74,7 @@ radice perche' il workflow lo carica da li'; i sorgenti vivono in `app/`, `pipel
 | Percorso | Cosa contiene |
 |---|---|
 | `app/` | l'applicazione: `src/` (React + motore mazzi), `public/`, `vite.config.ts`, `package.json` |
-| `app/src/engine/` | il motore: `build.ts` (costruzione), `score.ts` (qualita e sinergia), `archetypes.ts` (tipologie), `bracket.ts`, `commander.ts`, `tagindex.ts` |
+| `app/src/engine/` | il motore: `build.ts` (costruzione), `score.ts` (qualita e sinergia), `archetypes.ts` (tipologie), `bracket.ts`, `commander.ts`, `tagindex.ts`, `goldfish.ts` (simulazione), `playtest.ts` (prova a mano) |
 | `pipeline/` | preparazione dei cataloghi Scryfall, bundling dell'OCR, e i test (`*.test.ts`) |
 | `design/` | i mockup delle schermate |
 | `index.html` | pagina d'ingresso del sito compilato, riferimenti a bundle e manifest |
@@ -651,6 +655,53 @@ esempio, resta fra il 18 e il 22% su qualunque mazzo, perche' il motore chiude
 sempre fra 33 e 39 terre: una fascia su un numero che non varia sarebbe
 un'etichetta finta. Resta un numero, accanto agli altri.
 
+## Prova il mazzo (pescaggio a mano)
+
+Il goldfish risponde con una percentuale su seicento partite. Una percentuale
+pero' non fa vedere *com'e'* la mano: quali carte arrivano insieme, quale terra
+manca al turno tre, quante volte la magia da sei resta li' a guardare. Quella
+cosa si sente solo giocando, ed e' l'unica ragione per cui la scheda del mazzo
+porta anche un pannello dove si pesca davvero.
+
+Si comincia da sette carte con il mulligan **alla londinese**: si rimescola, si
+riguardano sette, e al momento di tenere si sceglie a mano quale rimettere sotto
+-- una per ogni mulligan fatto. E' la parte che il goldfish, dovendo decidere da
+solo, approssima con un'euristica; qui decide chi guarda, e la differenza fra le
+due si vede subito su una mano da due terre e cinque magie care.
+
+Poi si gioca a turni: una terra per turno, le magie che il mana consente, il
+comandante quando si riesce. Ogni carta in mano porta il gesto che consente
+adesso e nient'altro -- `Gioca` se e' una terra e non se ne e' ancora posata una,
+`Lancia` se il mana in gioco copre il costo -- cosi' quel che non si puo' fare si
+vede senza doverlo calcolare.
+
+Tre cose sono modellate perche' sono quelle che spostano una partita vera:
+
+- **le fonti si TAPpano davvero**, e quella giusta. Una roccia da due mana usata
+  per una magia da uno lascia l'altro **in riserva** per il resto del turno,
+  invece di buttarlo: e' la differenza fra un quattro al turno tre e un quattro
+  al turno quattro;
+- **una creatura che fa mana non produce nel turno in cui scende**, un artefatto
+  che fa mana si', ed e' tutta la ragione per cui Sol Ring e un elfo non sono la
+  stessa carta;
+- **la tassa del comandante**: rimandarlo in zona di comando e rilanciarlo costa
+  due in piu' ogni volta. Senza avversari non muore mai da solo, ma il pulsante
+  `Rimanda` c'e' apposta -- e' l'unico modo di vedere quanto pesa la tassa su un
+  mazzo che sul comandante ci conta.
+
+Accanto alla mano c'e' la **curva delle sole carte che hai adesso**, sulle stesse
+caselle 0-7+ della curva del mazzo: le due messe una sopra l'altra dicono se la
+mano che stai guardando e' il mazzo o la sua coda. Sotto, un diario di quel che
+e' successo turno per turno.
+
+Il motore e' `engine/playtest.ts` e non e' una seconda simulazione: legge i costi
+e paga il mana con **le stesse funzioni** del goldfish (`toSim`, `payIndices`).
+Se le due schermate dessero risposte diverse sulla stessa magia, una delle due
+starebbe mentendo. Valgono percio' gli stessi limiti dichiarati nel referto --
+nessun avversario, le magie risolvono e non fanno effetto -- piu' uno: una
+pescata extra qui si chiede col pulsante `Pesca`, perche' il modulo non legge il
+testo delle carte e non sa che quel cantrip ne pescherebbe una.
+
 ## Terre base: possedute o assunte?
 
 `buildCommanderDeck` e `rankCommanders` accettano `assumeBasics`.
@@ -697,7 +748,9 @@ node --experimental-transform-types --experimental-loader ./pipeline/ts-extensio
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/archetypes.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/collection-filters.test.ts
 node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/goldfish.test.ts
+node --experimental-transform-types --experimental-loader ./pipeline/ts-extension-loader.mjs pipeline/playtest.test.ts
 node pipeline/goldfish-ui.cjs        # con `npm run preview` gia' avviato
+node pipeline/playtest-ui.cjs        # idem
 ```
 
 `ai.test.ts` prova l'assistente senza rete e senza chiave: cosa mandiamo al
@@ -737,6 +790,24 @@ e' scelto perche' separa le due voci: la base di terre e' perfetta, quindi il
 comandante deve scendere puntuale, ma in mano non c'e' niente da lanciare,
 quindi i turni fermi devono finire tutti sul costo e nessuno sul colore. Se le
 due meta' fossero scambiate, a occhio non si vedrebbe e questo mazzo lo grida.
+
+`playtest.test.ts` prova la prova a mano, che avendo uno stato e dei gesti puo'
+rompersi in modi che il goldfish non ha: si controlla che il mulligan alla
+londinese rimetta sotto la carta scelta e non un'altra, che chi parte non peschi
+al primo turno, che la seconda terra dello stesso turno non si posi, e che una
+fonte da due mana usata per pagarne uno lasci l'altro in riserva invece di
+buttarlo. Una sezione a parte verifica che `payIndices` -- che dice *quali*
+fonti si spendono, e serve solo qui -- risponda sempre come il `payWith` del
+goldfish, che dice solo *se* si paga: sono la stessa funzione risolutiva, e
+questo test e' quello che impedisce che smettano di esserlo.
+
+`playtest-ui.cjs` gioca il pannello nel browser: pesca, mulligan, tieni, posa,
+passa turno, lancia il comandante al quarto. Nessun test del motore vede la
+sequenza dei gesti -- un pulsante disabilitato quando non dovrebbe, un contatore
+che non si aggiorna -- e sono esattamente i modi in cui una schermata
+interattiva si rompe. Usa lo stesso mazzo assurdo del controllo del goldfish,
+perche' con novantotto Montagne quasi ogni pescata e' una terra e la partita si
+puo' affermare turno per turno senza sperare nella carta giusta.
 
 `goldfish-calibrate.ts` non e' un test: e' la misura da cui vengono le soglie
 delle fasce. Si rilancia quando si vogliono rivedere.

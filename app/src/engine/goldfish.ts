@@ -72,7 +72,7 @@ export interface GoldfishReport {
 /** Costo scomposto: pip colorati come maschere, piu il generico. */
 export interface Cost { generic: number; pips: number[] }
 
-interface SimCard {
+export interface SimCard {
   o: string;
   v: number;
   cost: Cost;
@@ -173,7 +173,7 @@ export function entersTapped(card: Card): boolean {
     /enters (?:the battlefield )?tapped/i.test(line) && !/unless/i.test(line));
 }
 
-function toSim(card: Card, tags: TagIndex): SimCard {
+export function toSim(card: Card, tags: TagIndex): SimCard {
   const land = isLandCard(card);
   const produces = card.p ?? (land ? card.i : 0);
   const makesMana = land || (card.p !== undefined && card.p !== 0) || /[Aa]dd \{/.test(card.x);
@@ -193,7 +193,7 @@ function toSim(card: Card, tags: TagIndex): SimCard {
 }
 
 /** Terra base sintetica: l'indice non la porta come carta del mazzo salvato. */
-function basicSim(color: string): SimCard {
+export function basicSim(color: string): SimCard {
   return {
     o: `basic:${color}`,
     v: 0,
@@ -209,8 +209,11 @@ function basicSim(color: string): SimCard {
   };
 }
 
+/** Esito di un pagamento: indici delle fonti spese, maschere di quelle intatte. */
+interface Payment { used: number[]; rest: number[] }
+
 /**
- * Paga il costo e restituisce le fonti che restano, oppure null se non si puo'.
+ * Assegna le fonti a un costo, oppure null se non bastano.
  *
  * I pip colorati si assegnano con un accoppiamento bipartito, non con un greedy:
  * un greedy sbaglia quando una fonte sola serve a due pip diversi (una terra WU
@@ -221,7 +224,7 @@ function basicSim(color: string): SimCard {
  * bicolore per il generico e tenersi la base e' il modo di giocare male, e
  * falserebbe in peggio i turni successivi.
  */
-export function payWith(cost: Cost, sources: number[]): number[] | null {
+function solvePayment(cost: Cost, sources: number[]): Payment | null {
   const n = sources.length;
   if (n < cost.generic + cost.pips.length) return null;
   const owner: number[] = new Array(n).fill(-1);
@@ -241,7 +244,31 @@ export function payWith(cost: Cost, sources: number[]): number[] | null {
   if (free.length < cost.generic) return null;
   const bits = (m: number) => COLORS.reduce((n2, col) => n2 + (m & COLOR_BIT[col] ? 1 : 0), 0);
   free.sort((a, b) => bits(a.mask) - bits(b.mask));
-  return free.slice(cost.generic).map(({ mask }) => mask);
+  const used = sources
+    .map((_, i) => i)
+    .filter((i) => owner[i] !== -1)
+    .concat(free.slice(0, cost.generic).map(({ i }) => i));
+  return { used, rest: free.slice(cost.generic).map(({ mask }) => mask) };
+}
+
+/**
+ * Paga il costo e restituisce le fonti che restano, oppure null se non si puo'.
+ */
+export function payWith(cost: Cost, sources: number[]): number[] | null {
+  return solvePayment(cost, sources)?.rest ?? null;
+}
+
+/**
+ * Le stesse fonti, dette per indice invece che per maschera.
+ *
+ * Il goldfish non ha mai avuto bisogno di sapere *quali* fonti ha speso: conta
+ * quanto mana resta e tira avanti. La prova a mano invece deve TAPpare proprio
+ * quei permanenti sul campo, e una fonte che ne produce due lascia in riserva
+ * quello che avanza. Stessa funzione risolutiva, altrimenti le due schermate
+ * direbbero due cose diverse sullo stesso mazzo.
+ */
+export function payIndices(cost: Cost, sources: number[]): number[] | null {
+  return solvePayment(cost, sources)?.used ?? null;
 }
 
 /** Il costo si paga con queste fonti? */
@@ -250,7 +277,7 @@ export function canPay(cost: Cost, sources: number[]): boolean {
 }
 
 /** PRNG con seme: due esecuzioni sullo stesso mazzo devono dare lo stesso referto. */
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -260,7 +287,7 @@ function mulberry32(seed: number) {
   };
 }
 
-function shuffle<T>(items: T[], rnd: () => number): T[] {
+export function shuffle<T>(items: T[], rnd: () => number): T[] {
   const out = items.slice();
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1));

@@ -22,6 +22,13 @@ export {
   type Strength,
 } from './archetypes';
 export {
-  goldfish, commanderBand, canPay, payWith, parseCost, manaAmount, entersTapped,
+  goldfish, commanderBand, canPay, payWith, payIndices, parseCost, manaAmount, entersTapped,
   type GoldfishOpts, type GoldfishReport, type RoleTiming, type CommanderBand, type Cost,
 } from './goldfish';
+export {
+  MAX_MULLIGANS, availableMana, canCast, canPayNow, castCard, castCommander,
+  commanderCost, commanderOnBoard, draw, handCurve, handShape, keepHand, manaUnits,
+  mulligan, newPlaytest, nextTurn, playLand, returnCommander, toBottom,
+  type LogLine, type ManaUnit, type Permanent, type PlayCard, type PlaytestOpts,
+  type PlaytestState,
+} from './playtest';

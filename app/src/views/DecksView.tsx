@@ -18,6 +18,7 @@ import {
 import { colorsOf, imageUrl, type Card, type SavedDeck } from '../types';
 import { countByType, countByTribe } from '../card-facets';
 import CardSheet from '../CardSheet';
+import PlaytestPanel from '../PlaytestPanel';
 
 const ROLE_LABEL: Record<Role, string> = {
   ramp: 'mana extra', draw: 'pescata', removal: 'rimozioni', sweeper: 'pulizia campo',
@@ -1201,6 +1202,8 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, onSaved 
       </div>
 
       <GoldfishPanel deck={deck} tags={tagIndex} />
+
+      <PlaytestPanel deck={deck} tags={tagIndex} onOpen={setInspect} />
 
       {deck.notes.length > 0 && (
         <div className="notes">
