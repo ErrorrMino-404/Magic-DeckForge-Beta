@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import { useProfiles } from '../profiles';
+import BackupControls from '../CollectionImport';
 import { cardById, db } from '../db';
-import {
-  BACKUP_VERSION,
-  MAX_BACKUP_BYTES,
-  parseBackupText,
-  serializeBackup,
-} from '../collection-backup';
+
 import { COLORS, FORMATS, colorsOf, imageUrl, isLegal, type Card, type Owned, type FormatName } from '../types';
 import { TYPE_LABEL, countByType, countByTribe, primaryType, tribesOf, type CardType } from '../card-facets';
 import CardSheet from '../CardSheet';
 import FilterPanel from '../FilterPanel';
 import ManaText from '../ManaText';
-import { COLOR_LABELS, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
+import { COLOR_LABELS, collectionExpansions, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
 
 interface Row { card?: Card; owned: Owned }
 
@@ -20,105 +16,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Operazione non riuscita.';
 }
 
-interface BackupControlsProps {
-  onImported: () => Promise<void>;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-}
-
-function BackupControls({ onImported, busy, setBusy }: BackupControlsProps) {
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const exportBackup = useCallback(async () => {
-    setBusy(true);
-    setMessage(null);
-    setError(null);
-    try {
-      // Collezione E mazzi: sono i mazzi a costare piu' fatica da rifare, e
-      // cambiando indirizzo del sito si perderebbero insieme al resto.
-      const [owned, decks] = await Promise.all([db.owned.toArray(), db.decks.toArray()]);
-      const text = serializeBackup({ version: BACKUP_VERSION, exportedAt: Date.now(), owned, decks });
-      const blob = new Blob([text], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `mtg-deckforge-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      setMessage(`${owned.length.toLocaleString('it')} righe e ${decks.length.toLocaleString('it')} mazzi esportati.`);
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const importBackup = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
-    setBusy(true);
-    setMessage(null);
-    setError(null);
-    try {
-      if (file.size > MAX_BACKUP_BYTES) {
-        throw new Error(`Backup troppo grande: massimo ${MAX_BACKUP_BYTES.toLocaleString('it')} byte.`);
-      }
-      const result = parseBackupText(await file.text());
-      if (!result.ok) throw new Error(result.error);
-
-      // MERGE: putting these validated rows overwrites only matching IDs and
-      // leaves every other existing row untouched. No clear/delete is used.
-      await db.transaction('rw', db.owned, db.decks, async () => {
-        for (const row of result.backup.owned) await db.owned.put(row);
-        for (const deck of result.backup.decks) await db.decks.put(deck);
-      });
-      await onImported();
-      const unknown = result.backup.owned.filter((row) => !cardById(row.o)).length;
-      setMessage(
-        `${result.backup.owned.length.toLocaleString('it')} righe e ${result.backup.decks.length.toLocaleString('it')} mazzi importati. Le quantità e i mazzi presenti nel file sono stati aggiornati; gli altri sono conservati.` +
-        (unknown ? ` ${unknown.toLocaleString('it')} ID non presenti nell'indice sono stati conservati.` : ''),
-      );
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }, [onImported]);
-
-  return (
-    <details className="backup-panel">
-      <summary>Backup della collezione e dei mazzi</summary>
-      <section aria-label="Backup collezione">
-      <div className="dactions">
-        <button className="cta ghost" type="button" onClick={() => void exportBackup()} disabled={busy}>
-          Esporta backup JSON
-        </button>
-      </div>
-      <label htmlFor="collection-backup-file">Importa backup: aggiorna le carte e i mazzi presenti nel file, conserva gli altri</label>
-      <input
-        id="collection-backup-file"
-        className="filter"
-        type="file"
-        accept="application/json,.json"
-        onChange={(event) => void importBackup(event)}
-        disabled={busy}
-        aria-describedby="collection-backup-help"
-      />
-      <small id="collection-backup-help">Il file viene validato interamente prima di modificare la collezione.</small>
-      {busy && <p>Elaboro il backup...</p>}
-      {message && <p className="ok" role="status">{message}</p>}
-      {error && <p className="err" role="alert">Backup: {error}</p>}
-      </section>
-    </details>
-  );
-}
-
 export default function CollectionView() {
+  const { active } = useProfiles();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
@@ -126,11 +25,13 @@ export default function CollectionView() {
   const [colorFilters, setColorFilters] = useState<string[]>([]);
   const [manaFilter, setManaFilter] = useState<string | null>(null);
   const [formatFilter, setFormatFilter] = useState<FormatName | null>(null);
+  const [expansionFilter, setExpansionFilter] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Owned[]>([]);
   const [editBusy, setEditBusy] = useState(false);
   const editing = useRef(false);
   const resetFilters = () => {
     setTypeFilter(null); setTribeFilter(null); setColorFilters([]); setManaFilter(null); setFormatFilter(null);
+    setExpansionFilter(null);
   };
   const toggleColor = (color: string) => setColorFilters(current => current.includes(color) ? current.filter(c => c !== color) : [...current, color]);
   const [typeFilter, setTypeFilter] = useState<CardType | null>(null);
@@ -141,7 +42,7 @@ export default function CollectionView() {
 
   const load = useCallback(async () => {
     try {
-      const owned = await db.owned.orderBy('addedAt').reverse().toArray();
+      const owned = await db.owned.where('profileId').equals(active).reverse().sortBy('addedAt');
       setRows(owned.map((owned) => ({ owned, card: cardById(owned.o) })));
       setError(null);
     } catch (error) {
@@ -149,7 +50,7 @@ export default function CollectionView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [active]);
 
   useEffect(() => { void load() }, [load]);
 
@@ -159,11 +60,11 @@ export default function CollectionView() {
     setEditBusy(true);
     try {
       const deleted = await db.transaction('rw', db.owned, async () => {
-        const fresh = await db.owned.get(o.o);
+        const fresh = await db.owned.get([active, o.o]);
         if (!fresh) return;
         const qty = fresh.qty + d;
         if (qty <= 0) {
-          await db.owned.delete(fresh.o);
+          await db.owned.delete([active, fresh.o]);
           return fresh;
         }
         await db.owned.put({ ...fresh, qty, foil: Math.min(fresh.foil, qty) });
@@ -185,7 +86,7 @@ export default function CollectionView() {
     setEditBusy(true);
     try {
       await db.transaction('rw', db.owned, async () => {
-        await db.owned.put(restoreRemoved(last, await db.owned.get(last.o)));
+        await db.owned.put(restoreRemoved(last, await db.owned.get([active, last.o])));
       });
       setRemoved(current => current.slice(0, -1));
       await load();
@@ -199,15 +100,16 @@ export default function CollectionView() {
 
   const knownRows = useMemo(() => rows.filter((row): row is Row & { card: Card } => row.card !== undefined), [rows]);
   const unknownCount = rows.length - knownRows.length;
+  const expansions = useMemo(() => collectionExpansions(knownRows), [knownRows]);
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase();
     return knownRows.filter((r) => {
       if (n && !r.card.n.toLowerCase().includes(n) && !(r.card.it ?? '').toLowerCase().includes(n)) return false;
       if (typeFilter && primaryType(r.card) !== typeFilter) return false;
       if (tribeFilter && !tribesOf(r.card).includes(tribeFilter)) return false;
-      return matchesCollectionFilters(r.card, colorFilters, manaFilter, formatFilter);
+      return matchesCollectionFilters(r.card, colorFilters, manaFilter, formatFilter, expansionFilter);
     });
-  }, [knownRows, q, typeFilter, tribeFilter, colorFilters, manaFilter, formatFilter]);
+  }, [knownRows, q, typeFilter, tribeFilter, colorFilters, manaFilter, formatFilter, expansionFilter]);
 
   // I conteggi vengono da tutta la collezione, non da cio' che e' filtrato:
   // altrimenti scegliendo "Creature" spariscono le altre voci e non si torna
@@ -233,6 +135,7 @@ export default function CollectionView() {
   }, [knownRows]);
 
   const activeFilters = [
+    ...(expansionFilter !== null ? [{ key: 'expansion', label: expansions.find(s => s.key === expansionFilter)?.label || expansionFilter.toUpperCase() || 'Espansione non disponibile', clear: () => setExpansionFilter(null) }] : []),
     ...(typeFilter ? [{ key: 'type', label: TYPE_LABEL[typeFilter], clear: () => setTypeFilter(null) }] : []),
     ...(tribeFilter ? [{ key: 'tribe', label: tribeFilter, clear: () => setTribeFilter(null) }] : []),
     ...colorFilters.map(c => ({ key: c, label: COLOR_LABELS[c], clear: () => toggleColor(c) })),
@@ -247,6 +150,7 @@ export default function CollectionView() {
   return (
     <div className="coll">
       <div className="dhead"><h2>Collezione</h2><span>Il tuo archivio</span></div>
+      <BackupControls onImported={load} busy={backupBusy || editBusy} setBusy={setBackupBusy} />
       {error && <p className="err" role="alert">Collezione: {error}</p>}
       {unknownCount > 0 && (
         <p className="err" role="status">
@@ -313,6 +217,13 @@ export default function CollectionView() {
           </div>}
           {filtersOpen && <FilterPanel count={shown.length} onClose={() => setFiltersOpen(false)}>
           <div className="facets">
+            <label className="facetlabel" htmlFor="collection-expansion">Espansione</label>
+            <select id="collection-expansion" className="filter" value={expansionFilter ?? '__all'}
+              onChange={e => setExpansionFilter(e.target.value === '__all' ? null : e.target.value)}>
+              <option value="__all">Tutte le espansioni</option>
+              {expansions.map(set => <option key={set.key} value={set.key}>{set.label} · {set.count.toLocaleString('it')} copie</option>)}
+            </select>
+            <small>Edizione della carta nel catalogo. Le quantità possedute non distinguono le ristampe.</small>
             <div className="facetlabel">Colore</div>
             <small>Include almeno uno dei colori scelti, anche nelle carte multicolore.</small>
             <div className="facetrow" role="group" aria-label="Filtra per colore">
@@ -396,6 +307,7 @@ export default function CollectionView() {
                     <span className="nm">{card.it || card.n}</span>
                     {card.it && <span className="alt-name">{card.n}</span>}
                     <span className="tl">{card.t}</span>
+                    <span className="tl">{card.set ? `${card.setName || card.set.toUpperCase()} (${card.set.toUpperCase()})` : 'Espansione non disponibile'}</span>
                   </div>
                 </button>
                 <div className="qty">
@@ -413,7 +325,6 @@ export default function CollectionView() {
           {removed.length > 1 && ` ${removed.length} rimozioni annullabili.`}</span>
         <button className="chip" disabled={backupBusy || editBusy} onClick={() => void undoRemoval()}>Annulla</button>
       </div>}
-      <BackupControls onImported={load} busy={backupBusy || editBusy} setBusy={setBackupBusy} />
     </div>
   );
 }

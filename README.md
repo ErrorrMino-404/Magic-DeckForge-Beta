@@ -109,6 +109,73 @@ dati salvati. La data mostrata indica la consultazione, non l'ultima vendita.
 Le quotazioni mancanti sono N/D, mai zero; spedizione e finiture speciali etched
 non sono incluse. Nessuna edizione viene attribuita automaticamente alla collezione.
 
+## Collezioni personali e cubi condivisi
+
+Il selettore **Collezione di** distingue le persone sul dispositivo. Scanner,
+quantità, annullamenti e generazione Commander usano la persona selezionata;
+i mazzi salvati restano comuni. Al primo aggiornamento la collezione precedente
+viene trasferita al profilo **La mia collezione**, preservando quantità e foil.
+La migrazione Dexie v4 copia i dati nella tabella `collection`, con chiave
+`[profileId+o]`; v5 rimuove la vecchia tabella solo dopo il trasferimento.
+
+In **Collezione → Importa collezione**, il pulsante in alto apre la selezione
+del file senza mostrare un campo file permanente. Un file JSON DeckForge v1/v2 può
+essere assegnato a una persona esistente o a una nuova con **Crea e importa**.
+Per un profilo esistente si sceglie tra sommare le quantità e sostituire la sua
+collezione. L'anteprima precede ogni scrittura; creazione e importazione sono
+atomiche. Le carte sconosciute restano conservate. L'importazione della singola
+collezione non importa i mazzi eventualmente presenti nel vecchio backup.
+
+**Impostazioni → Backup completo** esporta e ripristina persone, collezioni,
+mazzi e cubi; accetta anche i backup precedenti. Il ripristino sostituisce le
+collezioni dei profili inclusi e aggiorna mazzi/cubi con ID coincidenti,
+preservando gli altri dati. Le chiavi API non sono esportate.
+I profili sono locali: lo scambio tra dispositivi avviene tramite file.
+
+In **Collezione → Filtri → Espansione** puoi selezionare un set presente nella
+collezione, con il conteggio delle copie, e combinarlo con gli altri filtri.
+Il set mostrato si riferisce alla stampa nel catalogo: le quantità possedute
+sono aggregate per `oracle_id` e non distinguono le ristampe effettive.
+
+In **Cubo**:
+
+1. Seleziona le persone e le quote: il preset è 50 per colore, 40 multicolore,
+   40 terre e 30 incolori, per 360 carte. Le terre base sono esterne al cubo.
+2. Confronta le proposte per le dieci coppie di colori e scegli gli archetipi.
+3. Genera una bozza, blocca le carte da conservare, escludi quelle indesiderate
+   e modifica la lista usando le carte disponibili. Salva il progetto.
+4. Esporta la lista generale o **Chi porta cosa**, con assegnazione della copia
+   a una persona disponibile. Le carte mancanti sono elencate come da reperire.
+
+Il singleton usa `oracle_id`, quindi stampe diverse e copie di più persone
+occupano un solo posto. Terre artefatto e artefatti colorati contano rispettivamente
+nelle terre e nel loro colore. Quote, curva, copertura e disponibilità vengono
+ricalcolate dalla lista; una carta può sostenere più strategie ma occupa un
+solo slot. Carte bloccate non più disponibili rimangono visibili con un avviso.
+
+Il motore Cube è una euristica offline dedicata, eseguita in un Web Worker.
+Riconosce supporti e ricompense dal testo Oracle, favorisce strategie sostenute
+da entrambi i colori e varietà fra le coppie. Lo schema 10 carte per coppia più
+10 versatili per colore è un obiettivo flessibile, non una partizione rigida.
+Le quote sono rispettate quando la disponibilità e i blocchi lo permettono;
+le carenze vengono segnalate senza inventare carte. Il riconoscimento delle
+sinergie e la valutazione del bilanciamento richiedono comunque revisione e
+prove di draft. Non ci sono sincronizzazione Cube Cobra o draft multiplayer.
+
+Verifiche per queste funzionalità, dalla radice:
+
+```powershell
+node pipeline/test-profiles-cube.mjs
+cd app
+npm run build
+```
+
+La suite include migrazione del database precedente, isolamento dei profili,
+somma/sostituzione, rollback atomico, singleton, quote, blocchi, esclusioni,
+disponibilità, archetipi, backup completo e regressioni sui backup precedenti
+e sui filtri. Screenshot e file di esempio sono in `design/qa-cube/`:
+le collezioni dimostrative non rappresentano carte realmente possedute.
+
 ## Build
 
 Richiede Node.js 22 o successivo (Node 24 consigliato per i test TypeScript).

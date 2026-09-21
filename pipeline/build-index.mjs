@@ -90,6 +90,8 @@ async function buildCards() {
       o: c.oracle_id,
       n: c.name,
       s: c.id,                                   // id stampa: serve per l'immagine
+      set: c.set,
+      setName: c.set_name,
       m: costOf(c),
       v: c.cmc ?? 0,
       t: c.type_line || '',

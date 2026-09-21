@@ -1,0 +1,60 @@
+import '../app/node_modules/fake-indexeddb/auto/index.mjs';
+import assert from 'node:assert/strict';
+import Dexie from '../app/node_modules/dexie/dist/dexie.mjs';
+import { db } from '../app/src/db';
+import { importCollection } from '../app/src/profiles';
+import { counts, DEFAULT_QUOTAS, generateCube, poolFrom, section, analyzePair } from '../app/src/engine/cube';
+import { validateFullBackup } from '../app/src/full-backup';
+import type { Card, Cube } from '../app/src/types';
+
+async function main() {
+  // Simulate the actual deployed v3 schema and verify all data survives upgrade.
+  const old = new Dexie('mtg-deckforge');
+  old.version(3).stores({ owned: 'o, addedAt', decks: 'id, updatedAt', meta: 'key' });
+  await old.table('owned').put({ o: 'shared', qty: 3, foil: 1, addedAt: 1 });
+  await old.table('meta').put({ key: 'sentinel', value: 'preserve' });
+  old.close();
+  await db.open();
+  assert.equal((await db.owned.get(['default', 'shared']))?.qty, 3);
+  assert.equal((await db.profiles.get('default'))?.name, 'La mia collezione');
+  assert.equal((await db.meta.get('sentinel'))?.value, 'preserve');
+  const friend = await importCollection([{ o: 'shared', qty: 2, foil: 0, addedAt: 2 }], '', 'Amica', 'add');
+  assert.equal((await db.owned.get(['default', 'shared']))?.qty, 3);
+  assert.equal((await db.owned.get([friend, 'shared']))?.qty, 2);
+  await importCollection([{ o: 'shared', qty: 1, foil: 1, addedAt: 3 }], friend, '', 'add');
+  assert.equal((await db.owned.get([friend, 'shared']))?.qty, 3);
+  await importCollection([{ o: 'new', qty: 1, foil: 0, addedAt: 4 }], friend, '', 'replace');
+  assert.equal(await db.owned.get([friend, 'shared']), undefined);
+  assert.equal((await db.owned.get(['default', 'shared']))?.qty, 3);
+  const before = await db.profiles.count();
+  await assert.rejects(importCollection([{ o: 'invalid', qty: Number.MAX_SAFE_INTEGER + 1, foil: 0, addedAt: 4 }], '', 'Rollback', 'add'));
+  assert.equal(await db.profiles.count(), before);
+  await assert.rejects(importCollection([{ o: 'bad', qty: Number.MAX_SAFE_INTEGER + 1, foil: 0, addedAt: 4 }], friend, '', 'replace'));
+  assert.equal((await db.owned.get([friend, 'new']))?.qty, 1);
+
+  const card = (o: string, c: number, t = 'Creature', x = ''): Card => ({ o, n: o, s: '', c, i: c, t, x, m: '', v: 2, l: 0, r: 0 });
+  assert.equal(section(card('coloredArtifact', 1, 'Artifact Creature')), 'W');
+  assert.equal(section(card('artifactLand', 0, 'Artifact Land')), 'L');
+  const shared = card('shared', 1);
+  const pool = poolFrom([{ o: 'shared', profileId: 'a', qty: 2, foil: 0, addedAt: 0 }, { o: 'shared', profileId: 'b', qty: 4, foil: 0, addedAt: 0 }], new Map([['shared', shared]]), ['a', 'b']);
+  assert.equal(pool.size, 1); assert.deepEqual(pool.get('shared')?.owners, ['a', 'b']);
+  assert.equal(poolFrom([{ o: 'shared', profileId: 'a', qty: 1, foil: 0, addedAt: 0 }], new Map([['shared', shared]]), ['b']).size, 0);
+  const cards: Card[] = [];
+  for (const [mask, prefix, n, type] of [[1, 'w', 60, 'Creature'], [2, 'u', 60, 'Creature'], [4, 'b', 60, 'Creature'], [8, 'r', 60, 'Creature'], [16, 'g', 60, 'Creature'], [3, 'm', 50, 'Creature'], [0, 'l', 50, 'Land'], [0, 'c', 40, 'Artifact']] as const) for (let i = 0; i < n; i++) cards.push(card(prefix + i, mask, type));
+  const cube: Cube = { id: 'cube', name: 'Test', profileIds: ['default'], cards: ['w59'], locked: ['w59'], excluded: ['w0'], sources: {}, quotas: DEFAULT_QUOTAS, archetypes: { WU: 'blink' }, createdAt: 0, updatedAt: 0 };
+  const output = generateCube(cube, cards);
+  assert.equal(output.length, 360); assert.equal(new Set(output).size, 360);
+  assert(output.includes('w59')); assert(!output.includes('w0'));
+  assert.deepEqual(counts(output.map(id => cards.find(c => c.o === id)!)), DEFAULT_QUOTAS);
+  assert.deepEqual(output, generateCube(cube, cards));
+  assert.equal(generateCube({ ...cube, cards: [], locked: [] }, [cards[1]]).length, 1);
+  assert.equal(generateCube({ ...cube, cards: [], locked: [] }, [card('plains', 0, 'Basic Land')]).length, 0);
+  assert.equal(analyzePair([card('blink', 1, 'Instant', 'Exile target creature, then return it to the battlefield.'), card('etb', 2, 'Creature', 'When this enters, draw a card.')], 3)[0].theme.id, 'blink');
+  const backup = validateFullBackup({ kind: 'deckforge-full', version: 1, profiles: await db.profiles.toArray(), owned: await db.owned.toArray(), decks: [], cubes: [cube] });
+  assert.equal(backup.owned.length, 2);
+  assert.throws(() => validateFullBackup({ ...backup, owned: [{ ...backup.owned[0], profileId: 'unknown' }] }));
+  assert.throws(() => validateFullBackup({ ...backup, cubes: [{ ...cube, cards: ['w0', 'w0'] }] }));
+  db.close();
+  console.log('PASS: migration v3, profile isolation, add/replace, atomic rollback, singleton, quotas, locks, exclusions, availability, archetypes, full backup validation');
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

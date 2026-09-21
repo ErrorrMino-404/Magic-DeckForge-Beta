@@ -5,6 +5,7 @@ import { AUTO, extractTitle, frameIsReadable, initOcr, probeTitle, readTitle,
 import { cardRect, TITLE } from '../camera-geometry';
 import { matcher, type Candidate } from '../matcher';
 import { db } from '../db';
+import { useProfiles } from '../profiles';
 import { imageUrl, type Card, type Owned } from '../types';
 
 
@@ -36,6 +37,7 @@ function diagnose(text: string, confidence: number, s: CropStats): string {
 }
 
 export default function ScanView() {
+  const { active } = useProfiles();
   const video = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const crop = useRef<HTMLCanvasElement>(null);
@@ -147,9 +149,9 @@ export default function ScanView() {
       let qty = 0;
       let change: { before?: Owned; after: Owned } | null = null;
       await db.transaction('rw', db.owned, async () => {
-        const prev = await db.owned.get(card.o);
+        const prev = await db.owned.get([active, card.o]);
         qty = (prev?.qty ?? 0) + 1;
-        const after = { o: card.o, qty, foil: prev?.foil ?? 0, addedAt: Date.now() };
+        const after = { profileId: active, o: card.o, qty, foil: prev?.foil ?? 0, addedAt: Date.now() };
         await db.owned.put(after);
         change = { before: prev, after };
       });
@@ -159,19 +161,19 @@ export default function ScanView() {
     } catch {
       setError('Salvataggio non riuscito. Riprova prima di passare alla prossima carta.');
     } finally { adding.current = false; }
-  }, []);
+  }, [active]);
 
   const undoAdd = async () => {
     if (!undo || adding.current) return;
     adding.current = true; setUndoBusy(true); setError('');
     try {
       await db.transaction('rw', db.owned, async () => {
-        const current = await db.owned.get(undo.after.o);
+        const current = await db.owned.get([active, undo.after.o]);
         if (!current || current.qty !== undo.after.qty || current.foil !== undo.after.foil || current.addedAt !== undo.after.addedAt) {
           throw new Error('La quantità è cambiata. Correggila nella collezione.');
         }
         if (undo.before) await db.owned.put(undo.before);
-        else await db.owned.delete(undo.after.o);
+        else await db.owned.delete([active, undo.after.o]);
       });
       setUndo(null); setAdded('Aggiunta annullata');
     } catch (e) { setError(e instanceof Error ? e.message : 'Non riesco ad annullare. Riprova.'); }

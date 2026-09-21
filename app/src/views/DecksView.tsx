@@ -1,3 +1,4 @@
+import { useProfiles } from '../profiles';
 import ManaText from '../ManaText';
 import ActionDialog from '../ActionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -437,6 +438,7 @@ function viewSaved(saved: SavedDeck, tagIndex: TagIndex): BuiltDeck | null {
 }
 
 export default function DecksView() {
+  const { active } = useProfiles();
   const [owned, setOwned] = useState<OwnedCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [deck, setDeck] = useState<BuiltDeck | null>(null);
@@ -479,7 +481,7 @@ export default function DecksView() {
 
   useEffect(() => {
     (async () => {
-      const rows = await db.owned.toArray();
+      const rows = await db.owned.where('profileId').equals(active).toArray();
       setOwned(rows
         .map((r) => ({ card: cardById(r.o), qty: r.qty }))
         .filter((x): x is OwnedCard => x.card !== undefined));

@@ -96,10 +96,12 @@ function validateDeck(value: unknown, index: number): SavedDeck | string {
   if (typeof lands === 'string') return lands;
   const basics = validateBasics(value.basics, index);
   if (typeof basics === 'string') return basics;
+  if (value.bracket !== undefined && (!Number.isInteger(value.bracket) || Number(value.bracket) < 1 || Number(value.bracket) > 5)) return `Mazzo ${index + 1}: bracket non valido.`;
 
   return {
     id: value.id, name: value.name.trim(), format: 'commander', commander: value.commander,
     spells, lands, basics, createdAt: value.createdAt, updatedAt: value.updatedAt,
+    ...(value.bracket !== undefined ? { bracket: value.bracket as 1 | 2 | 3 | 4 | 5 } : {}),
   };
 }
 

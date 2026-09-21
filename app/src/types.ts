@@ -3,6 +3,8 @@ export interface Card {
   o: string;      // oracle_id
   n: string;      // nome
   s: string;      // id stampa (per l'immagine Scryfall)
+  set?: string;   // codice espansione della stampa nel catalogo
+  setName?: string; // nome espansione della stampa nel catalogo
   m: string;      // costo di mana
   v: number;      // mana value
   t: string;      // type line
@@ -29,10 +31,19 @@ export type FormatName =
 
 /** Una riga della collezione dell'utente. */
 export interface Owned {
+  profileId?: string;
   o: string;       // oracle_id
   qty: number;
   foil: number;
   addedAt: number;
+}
+
+export interface Profile { id: string; name: string; createdAt: number }
+export interface Cube {
+  id: string; name: string; profileIds: string[]; cards: string[];
+  locked: string[]; excluded: string[]; sources: Record<string, string>;
+  quotas: Record<string, number>; archetypes: Record<string, string>;
+  createdAt: number; updatedAt: number;
 }
 
 export const COLORS = ['W', 'U', 'B', 'R', 'G'] as const;

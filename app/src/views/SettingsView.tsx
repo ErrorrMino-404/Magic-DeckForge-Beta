@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import FullBackupControls from '../FullBackup';
 import { applyUpdate, buildId, checkForUpdate } from '../offline';
 import {
   AI_DEFAULTS, aiEnabled, loadAiSettings, maskKey, saveAiSettings, testConnection,
@@ -34,6 +35,7 @@ export default function SettingsView() {
 
   return (
     <div className="settings">
+      <FullBackupControls />
       <div className="dhead">
         <h2>Impostazioni</h2>
         <span>{on ? 'assistente attivo' : 'assistente spento'}</span>

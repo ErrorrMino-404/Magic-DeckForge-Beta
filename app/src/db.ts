@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Card, TagDef, Owned, SavedDeck } from './types';
+import type { Card, TagDef, Owned, SavedDeck, Profile, Cube } from './types';
 import { TagIndex } from './engine/tagindex';
 
 /**
@@ -11,7 +11,9 @@ import { TagIndex } from './engine/tagindex';
  * senza dare nulla in cambio: leggiamo sempre tutte le carte, mai per chiave.
  */
 class ForgeDB extends Dexie {
-  owned!: Table<Owned, string>;
+  owned!: Table<Owned, [string, string]>;
+  profiles!: Table<Profile, string>;
+  cubes!: Table<Cube, string>;
   decks!: Table<SavedDeck, string>;
   meta!: Table<{ key: string; value: unknown }, string>;
 
@@ -23,6 +25,14 @@ class ForgeDB extends Dexie {
     // v3 aggiunge i mazzi salvati. Indicizzati per data cosi' l'elenco esce
     // ordinato senza dover leggere e riordinare tutto in memoria.
     this.version(3).stores({ owned: 'o, addedAt', decks: 'id, updatedAt', meta: 'key' });
+    // Copy to a new table: IndexedDB cannot change an existing primary key.
+    this.version(4).stores({ collection: '[profileId+o], profileId, addedAt', profiles: 'id', cubes: 'id, updatedAt' }).upgrade(async tx => {
+      await tx.table('profiles').put({ id: 'default', name: 'La mia collezione', createdAt: Date.now() });
+      const rows = await tx.table('owned').toArray();
+      await tx.table('collection').bulkPut(rows.map(row => ({ ...row, profileId: 'default' })));
+    });
+    this.version(5).stores({ owned: null });
+    this.owned = this.table('collection');
   }
 }
 
