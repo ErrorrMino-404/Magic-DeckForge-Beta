@@ -1,4 +1,5 @@
 import ManaText from './ManaText';
+import CardPrices from './CardPrices';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getTagIndex } from './db';
@@ -126,6 +127,7 @@ export default function CardSheet({ card, owned, onClose }: Props) {
             {owned != null && (
               <p className="csline muted">Ne possiedi {owned.toLocaleString('it')}</p>
             )}
+            <CardPrices key={card.o} oracle={card.o} />
           </div>
         </div>
       </div>

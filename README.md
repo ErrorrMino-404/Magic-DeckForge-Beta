@@ -99,6 +99,16 @@ riusa invece di ricostruirli, quindi ricompilare non richiede rete (vedi **Build
   mazzi salvati o le immagini della fotocamera. La chiave resta in IndexedDB su quel
   dispositivo.
 
+## Prezzi per edizione
+
+La scheda di ogni carta mostra le edizioni cartacee con prezzi EUR normale/foil
+da Scryfall e collegamenti Cardmarket. I prezzi vengono caricati all'apertura,
+con tutte le pagine di risultati, e conservati localmente per 24 ore; dopo tale
+intervallo si tenta un aggiornamento. Senza rete restano consultabili gli ultimi
+dati salvati. La data mostrata indica la consultazione, non l'ultima vendita.
+Le quotazioni mancanti sono N/D, mai zero; spedizione e finiture speciali etched
+non sono incluse. Nessuna edizione viene attribuita automaticamente alla collezione.
+
 ## Build
 
 Richiede Node.js 22 o successivo (Node 24 consigliato per i test TypeScript).
