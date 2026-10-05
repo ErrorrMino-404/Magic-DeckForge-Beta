@@ -138,7 +138,9 @@ export default function SettingsView() {
           Scarica direttamente da Scryfall le carte di un'espansione. Le nuove carte
           diventano disponibili nella ricerca e nella scansione anche senza una nuova
           pubblicazione del sito. Il download richiede una connessione; poi restano
-          su questo dispositivo anche offline.
+          su questo dispositivo anche offline. Per verificare una carta usa
+          <b> Scansiona → Cerca per nome</b>: in Collezione compaiono solo le carte
+          che hai già aggiunto.
         </p>
         <div className="dactions">
           <button disabled={catalogBusy} onClick={async () => {
@@ -146,7 +148,7 @@ export default function SettingsView() {
             try {
               const found = await recentSets();
               setSets(found);
-              if (!setCode && found.length) setSetCode(found[0].code);
+              if (found.length) setSetCode(found[0].code);
               setCatalogProgress('');
             } catch (e) {
               setCatalogMsg({ ok: false, text: e instanceof Error ? e.message : 'Ricerca non riuscita.' });
@@ -176,7 +178,7 @@ export default function SettingsView() {
               setCatalogProgress('Salvo il catalogo sul dispositivo…');
               const result = await installCatalogCards(cards);
               matcher.build(CARDS);
-              setCatalogMsg({ ok: true, text: `${cards.length} carte lette: ${result.added} nuove, ${result.updated} già presenti aggiornate.` });
+              setCatalogMsg({ ok: true, text: `${cards.length} carte lette: ${result.added} nuove, ${result.updated} già presenti aggiornate. Prova una carta in Scansiona → Cerca per nome.` });
             } catch (e) {
               setCatalogMsg({ ok: false, text: e instanceof Error ? e.message : 'Aggiornamento non riuscito.' });
             } finally { setCatalogBusy(false); setCatalogProgress(''); }
@@ -192,9 +194,9 @@ export default function SettingsView() {
       <div className="card">
         <h3>Versione</h3>
         <p className="hint">
-          Build in uso: <b>{buildId}</b>. Quando viene pubblicata una nuova build
-          con il catalogo Scryfall aggiornato, tocca qui per installarla. Le nuove
-          espansioni non arrivano finché il sito non pubblica il nuovo catalogo.
+          Build in uso: <b>{buildId}</b>. Qui controlli se è stata pubblicata una
+          nuova versione dell'app. Per scaricare le carte di una nuova espansione
+          usa <b>Aggiorna le carte</b> qui sopra.
         </p>
         <div className="dactions">
           <button disabled={updating} onClick={async () => {

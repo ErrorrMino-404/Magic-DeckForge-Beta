@@ -9,7 +9,7 @@ const JUNK_LAYOUTS = new Set([
 ]);
 const rarity: Record<string, number> = { common: 0, uncommon: 1, rare: 2, mythic: 3 };
 
-export interface ScryfallSet { code: string; name: string; released_at?: string; card_count: number }
+export interface ScryfallSet { code: string; name: string; released_at?: string; card_count: number; set_type?: string }
 
 interface ScryfallCard {
   id: string; oracle_id?: string; name: string; lang: string;
@@ -37,9 +37,15 @@ async function getJson<T>(url: string): Promise<T> {
 export async function recentSets(): Promise<ScryfallSet[]> {
   const result = await getJson<{ data: ScryfallSet[] }>(`${API}/sets`);
   if (!Array.isArray(result.data)) throw new Error('Elenco espansioni non valido.');
+  const today = new Date().toISOString().slice(0, 10);
+  const secondary = new Set(['token', 'memorabilia', 'alchemy', 'promo']);
+  const priority = (set: ScryfallSet) => set.set_type === 'expansion' ? 0 :
+    set.set_type === 'commander' ? 1 : 2;
   return result.data
-    .filter(set => set.code && set.name && set.card_count > 0 && set.released_at)
-    .sort((a, b) => (b.released_at || '').localeCompare(a.released_at || ''))
+    .filter(set => set.code && set.name && set.card_count > 0 && set.released_at &&
+      set.released_at <= today && !secondary.has(set.set_type || ''))
+    .sort((a, b) => (b.released_at || '').localeCompare(a.released_at || '') ||
+      priority(a) - priority(b) || a.name.localeCompare(b.name))
     .slice(0, 50);
 }
 

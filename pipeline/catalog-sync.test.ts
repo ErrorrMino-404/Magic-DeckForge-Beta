@@ -21,8 +21,12 @@ globalThis.fetch = async (input) => {
   const url = new URL(String(input));
   requests.push(url.href);
   if (url.pathname === '/sets') return Response.json({ data: [
-    { code: 'old', name: 'Old', released_at: '2020-01-01', card_count: 100 },
-    { code: 'new', name: 'New Expansion', released_at: '2026-10-01', card_count: 300 },
+    { code: 'old', name: 'Old', released_at: '2020-01-01', card_count: 100, set_type: 'expansion' },
+    { code: 'new', name: 'New Expansion', released_at: '2026-10-01', card_count: 300, set_type: 'expansion' },
+    { code: 'tfra', name: 'Reality Fracture Tokens', released_at: '2026-10-02', card_count: 18, set_type: 'token' },
+    { code: 'frc', name: 'Reality Fracture Commander', released_at: '2026-10-02', card_count: 103, set_type: 'commander' },
+    { code: 'fra', name: 'Reality Fracture', released_at: '2026-10-02', card_count: 462, set_type: 'expansion' },
+    { code: 'future', name: 'Future Set', released_at: '2999-01-01', card_count: 300, set_type: 'expansion' },
   ] });
   const q = url.searchParams.get('q') || '';
   if (q.includes('lang:it')) return Response.json({ data: [italian], has_more: false });
@@ -33,7 +37,9 @@ globalThis.fetch = async (input) => {
 
 try {
   const sets = await recentSets();
-  assert.equal(sets[0].code, 'new');
+  assert.equal(sets[0].code, 'fra');
+  assert.equal(sets[1].code, 'frc');
+  assert.ok(!sets.some(set => set.code === 'tfra' || set.code === 'future'));
   const old = { ...english, o: 'oracle-old', n: 'Old Spell', s: 'old-print',
     m: '', v: 3, t: '', x: '', c: 0, i: 0, l: 1, r: 2, it: 'Vecchia Magia' };
   const cards = await fetchSetCards('NEW', undefined, new Map([['oracle-old', old]]));
