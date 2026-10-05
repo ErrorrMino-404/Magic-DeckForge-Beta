@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import FullBackupControls from '../FullBackup';
 import { applyUpdate, buildId, checkForUpdate } from '../offline';
+import { CARDS, installCatalogCards } from '../db';
+import { fetchSetCards, recentSets, type ScryfallSet } from '../catalog-sync';
+import { matcher } from '../matcher';
 import {
   AI_DEFAULTS, aiEnabled, loadAiSettings, maskKey, saveAiSettings, testConnection,
   type AiSettings,
@@ -19,6 +22,11 @@ export default function SettingsView() {
   const [editingKey, setEditingKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [sets, setSets] = useState<ScryfallSet[]>([]);
+  const [setCode, setSetCode] = useState('');
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogProgress, setCatalogProgress] = useState('');
+  const [catalogMsg, setCatalogMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => { loadAiSettings().then(setSettings) }, []);
@@ -125,10 +133,68 @@ export default function SettingsView() {
       </div>
 
       <div className="card">
+        <h3>Aggiorna le carte</h3>
+        <p className="hint">
+          Scarica direttamente da Scryfall le carte di un'espansione. Le nuove carte
+          diventano disponibili nella ricerca e nella scansione anche senza una nuova
+          pubblicazione del sito. Il download richiede una connessione; poi restano
+          su questo dispositivo anche offline.
+        </p>
+        <div className="dactions">
+          <button disabled={catalogBusy} onClick={async () => {
+            setCatalogBusy(true); setCatalogMsg(null); setCatalogProgress('Cerco le espansioni…');
+            try {
+              const found = await recentSets();
+              setSets(found);
+              if (!setCode && found.length) setSetCode(found[0].code);
+              setCatalogProgress('');
+            } catch (e) {
+              setCatalogMsg({ ok: false, text: e instanceof Error ? e.message : 'Ricerca non riuscita.' });
+              setCatalogProgress('');
+            } finally { setCatalogBusy(false); }
+          }}>Trova espansioni recenti</button>
+        </div>
+        {sets.length > 0 && <label className="field">Espansione
+          <select value={sets.some(set => set.code === setCode) ? setCode : ''}
+            onChange={event => setSetCode(event.target.value)}>
+            {!sets.some(set => set.code === setCode) && <option value="">Scegli un'espansione</option>}
+            {sets.map(set => <option key={set.code} value={set.code}>
+              {set.name} ({set.code.toUpperCase()}) · {set.released_at}
+            </option>)}
+          </select>
+        </label>}
+        <label className="field">Codice espansione Scryfall
+          <input value={setCode} maxLength={8} spellCheck={false} autoCapitalize="none"
+            placeholder="es. EOE" onChange={event => setSetCode(event.target.value.trim())} />
+        </label>
+        <div className="dactions">
+          <button className="primary" disabled={catalogBusy || !setCode.trim()} onClick={async () => {
+            setCatalogBusy(true); setCatalogMsg(null);
+            try {
+              const cards = await fetchSetCards(setCode.trim(), setCatalogProgress,
+                new Map(CARDS.map(card => [card.o, card])));
+              setCatalogProgress('Salvo il catalogo sul dispositivo…');
+              const result = await installCatalogCards(cards);
+              matcher.build(CARDS);
+              setCatalogMsg({ ok: true, text: `${cards.length} carte lette: ${result.added} nuove, ${result.updated} già presenti aggiornate.` });
+            } catch (e) {
+              setCatalogMsg({ ok: false, text: e instanceof Error ? e.message : 'Aggiornamento non riuscito.' });
+            } finally { setCatalogBusy(false); setCatalogProgress(''); }
+          }}>{catalogBusy ? 'Attendi…' : 'Scarica espansione'}</button>
+        </div>
+        {catalogProgress && <p role="status" className="hint">{catalogProgress}</p>}
+        {catalogMsg && <p role={catalogMsg.ok ? 'status' : 'alert'} className={catalogMsg.ok ? 'ok' : 'err'}>{catalogMsg.text}</p>}
+        <p className="hint">Il catalogo distingue le carte per ID Oracle: le ristampe
+          aggiornano la stessa carta. I tag strategici delle nuove carte arrivano
+          con il successivo aggiornamento completo del sito.</p>
+      </div>
+
+      <div className="card">
         <h3>Versione</h3>
         <p className="hint">
-          Build in uso: <b>{buildId}</b>. Se il telefono mostra ancora la versione
-          vecchia, tocca qui: l app cerca gli aggiornamenti e si ricarica.
+          Build in uso: <b>{buildId}</b>. Quando viene pubblicata una nuova build
+          con il catalogo Scryfall aggiornato, tocca qui per installarla. Le nuove
+          espansioni non arrivano finché il sito non pubblica il nuovo catalogo.
         </p>
         <div className="dactions">
           <button disabled={updating} onClick={async () => {

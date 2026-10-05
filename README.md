@@ -92,8 +92,8 @@ riusa invece di ricostruirli, quindi ricompilare non richiede rete (vedi **Build
 - Collezione, mazzi salvati e fotogrammi della fotocamera **restano sul dispositivo**, in
   IndexedDB. Non esiste un database sul server: il sito è fatto di soli file statici.
 - Le immagini delle carte arrivano da [Scryfall](https://scryfall.com/).
-- L'unica chiamata di rete facoltativa è l'**assistente AI**: solo se l'utente inserisce una
-  propria chiave Google AI Studio, l'app manda a Gemini il comandante e un elenco di carte
+- L'**assistente AI** invia dati pubblici delle carte a Gemini solo se l'utente inserisce una
+  propria chiave Google AI Studio. In quel caso manda il comandante e un elenco di carte
   candidate (nome e testo, dati pubblici) per farsi suggerire il nucleo del mazzo. Senza chiave
   la funzione non esiste e non parte nessuna chiamata. Non escono mai la collezione intera, i
   mazzi salvati o le immagini della fotocamera. La chiave resta in IndexedDB su quel
@@ -193,14 +193,6 @@ quelle parte la pipeline Scryfall, che richiede rete e circa 100 MB di download.
 
 La build pronta da pubblicare e' in `app/dist`.
 
-Per rigenerare esplicitamente i cataloghi dalla radice:
-
-```bash
-node pipeline/download.mjs
-node pipeline/build-index.mjs
-cd app && npm run build
-```
-
 La versione dei cataloghi precaricati e' gestita dal service worker insieme alla build: non c'e'
 una seconda cache permanente che nasconde gli aggiornamenti.
 
@@ -242,6 +234,28 @@ Il repository deve essere **pubblico**: GitHub Pages gratuito non serve siti da 
 privati. Pages va inoltre attivato **una volta sola a mano**, in Settings -> Pages -> Source ->
 *GitHub Actions*: il `GITHUB_TOKEN` del workflow puo' pubblicare su un sito Pages esistente, ma
 non crearlo.
+
+### Aggiornare le carte dalla PWA
+
+In **Impostazioni → Aggiorna le carte**, scegli una delle espansioni recenti oppure
+inserisci il codice Scryfall del set e premi **Scarica espansione**. La PWA scarica
+le carte inglesi e italiane, le salva sul dispositivo e aggiorna subito ricerca e
+scansione. Le carte restano disponibili offline e le collezioni non cambiano. Un
+download interrotto lascia intatto il catalogo precedente. Le ristampe usano lo
+stesso `oracle_id`; i tag strategici delle carte nuove arrivano con una successiva
+rigenerazione del catalogo completo.
+
+Per rigenerare il catalogo completo, inclusi nomi e testi italiani, dalla radice:
+
+```bash
+node pipeline/update-catalog.mjs
+```
+
+Il comando crea una nuova `app/dist`. Per aggiornare il catalogo incluso nella
+pubblicazione GitHub Pages, copia anche `data/build/cards.json.gz` e
+`data/build/tags.json.gz` in `data/`, poi registra e invia questi file nel
+repository Beta: il workflow ricompila e pubblica il sito. **Cerca aggiornamenti**
+nella PWA installa una nuova build già pubblicata; non interroga Scryfall.
 
 ## Usarla sull'iPhone
 

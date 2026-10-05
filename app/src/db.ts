@@ -43,6 +43,45 @@ export let BY_ID = new Map<string, Card>();
 export let TAGS: TagDef[] = [];
 export let CARD_TAGS: Record<string, number[]> = {};
 
+const OVERLAY_KEY = 'catalog-overlay-v1';
+const catalogBuild = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'development';
+let baseCards: Card[] = [];
+let extraCards: Card[] = [];
+
+interface CatalogOverlay { build: string; cards: Card[]; updatedAt: number }
+
+function useCards(cards: Card[]) {
+  CARDS = cards;
+  BY_ID = new Map(cards.map(card => [card.o, card]));
+}
+
+/** Conserva le carte scaricate dalla PWA senza toccare collezioni e mazzi. */
+export async function installCatalogCards(cards: Card[]): Promise<{ added: number; updated: number }> {
+  const known = new Set(CARDS.map(card => card.o));
+  const merged = new Map(extraCards.map(card => [card.o, card]));
+  for (const card of cards) merged.set(card.o, card);
+  const next = [...merged.values()];
+  await db.meta.put({ key: OVERLAY_KEY, value: { build: catalogBuild, cards: next, updatedAt: Date.now() } satisfies CatalogOverlay });
+  extraCards = next;
+  useCards([...new Map([...baseCards, ...extraCards].map(card => [card.o, card])).values()]);
+  return { added: cards.filter(card => !known.has(card.o)).length, updated: cards.filter(card => known.has(card.o)).length };
+}
+
+async function loadCatalogOverlay() {
+  const value = (await db.meta.get(OVERLAY_KEY))?.value as CatalogOverlay | undefined;
+  if (!value || !Array.isArray(value.cards)) return;
+  const baseIds = new Set(baseCards.map(card => card.o));
+  // Una build nuova prevale sui vecchi dati scaricati; teniamo solo le carte
+  // che ancora non compaiono nel catalogo pubblicato.
+  extraCards = value.build === catalogBuild
+    ? value.cards
+    : value.cards.filter(card => !baseIds.has(card.o));
+  useCards([...new Map([...baseCards, ...extraCards].map(card => [card.o, card])).values()]);
+  if (value.build !== catalogBuild) {
+    await db.meta.put({ key: OVERLAY_KEY, value: { build: catalogBuild, cards: extraCards, updatedAt: value.updatedAt } satisfies CatalogOverlay });
+  }
+}
+
 /** Byte scaricati e, quando il server lo dichiara, quanti in tutto. */
 export interface LoadProgress { loaded: number; total: number }
 
@@ -162,8 +201,8 @@ export function ensureIndex(onProgress?: (msg: string) => void): Promise<number>
     const cards = await loadGz<{ cards: Card[] }>(
       'data/cards.json.gz', step('Carico l’indice carte:'),
     );
-    CARDS = cards.cards;
-    BY_ID = new Map(CARDS.map((c) => [c.o, c]));
+    baseCards = cards.cards;
+    useCards(baseCards);
 
     onProgress?.('Carico i tag funzionali…');
     const t = await loadGz<{ tags: TagDef[]; byCard: Record<string, number[]> }>(
@@ -171,6 +210,8 @@ export function ensureIndex(onProgress?: (msg: string) => void): Promise<number>
     );
     TAGS = t.tags;
     CARD_TAGS = t.byCard;
+
+    await loadCatalogOverlay();
 
     onProgress?.('Pronto');
     return CARDS.length;

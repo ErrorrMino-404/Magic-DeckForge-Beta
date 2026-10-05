@@ -1,7 +1,7 @@
 // Scarica i bulk data di Scryfall. Risolve gli URL dal manifest, cosi' non
 // scadono mai, e salta i file gia' aggiornati confrontando updated_at.
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat, rename, rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join, dirname } from 'node:path';
@@ -32,7 +32,7 @@ async function main() {
 
   for (const type of WANTED) {
     const entry = data.find((d) => d.type === type);
-    if (!entry) { console.warn(`  ! bulk "${type}" non trovato nel manifest`); continue; }
+    if (!entry) throw new Error(`bulk "${type}" non trovato nel manifest`);
 
     const file = join(RAW, `${type}.jsonl.gz`);
     const fresh = stamps[type] === entry.updated_at && await stat(file).then(() => true, () => false);
@@ -44,7 +44,14 @@ async function main() {
     process.stdout.write(`  > ${type.padEnd(15)} ${mb(entry.compressed_size)} ... `);
     const dl = await fetch(entry.jsonl_download_uri, { headers: { 'User-Agent': HEADERS['User-Agent'] } });
     if (!dl.ok) throw new Error(`${type} HTTP ${dl.status}`);
-    await pipeline(Readable.fromWeb(dl.body), createWriteStream(file));
+    const temp = `${file}.tmp`;
+    try {
+      await pipeline(Readable.fromWeb(dl.body), createWriteStream(temp));
+      await rename(temp, file);
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
+    }
     console.log('fatto');
 
     stamps[type] = entry.updated_at;
