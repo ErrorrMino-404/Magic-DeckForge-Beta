@@ -728,6 +728,52 @@ img.mana-symbol { display: inline-block; width: 1.2em; height: 1.2em; min-height
 .hint b.k-color { color: var(--err) }
 .hint b.k-cost { color: var(--accent) }
 .app.cube-app { max-width: 1240px; }
+/* Collection: artwork and readable titles first, quantity below the details. */
+.coll .cards { gap: 12px; }
+.coll .cards li {
+  grid-template-columns: 104px minmax(0, 1fr); grid-template-rows: 1fr auto;
+  align-items: start; gap: 8px 16px; padding: 12px; border-radius: 14px;
+}
+.collection-art, .collection-details {
+  min-width: 0; padding: 0; border: 0; background: transparent; text-align: left;
+}
+.collection-art { grid-column: 1; grid-row: 1 / 3; border-radius: 7px; }
+.coll .cards .collection-art img {
+  width: 100%; height: auto; aspect-ratio: 104 / 145; object-fit: contain;
+  border-radius: 7px; box-shadow: 0 3px 12px #0005;
+}
+.collection-details { grid-column: 2; }
+.collection-details .info { gap: 5px; }
+.collection-details .info .nm {
+  font-family: var(--heading); font-size: 18px; line-height: 1.25;
+  white-space: normal; overflow-wrap: anywhere; color: var(--fg);
+}
+.collection-details .alt-name { font-size: 12px; line-height: 1.35; color: #b9afa1; overflow-wrap: anywhere; }
+.collection-details .info .tl { font-size: 12px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.coll .qty { grid-column: 2; gap: 4px; justify-self: start; }
+.coll .qty button {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  padding: 4px; background: transparent; border: 0; border-radius: 9px;
+}
+.coll .qty button > span {
+  display: grid; place-items: center; width: 30px; height: 30px;
+  border: 1px solid #514333; border-radius: 8px; background: var(--bg);
+}
+.coll .qty button:hover:not(:disabled) > span { border-color: var(--accent); color: var(--accent); }
+.coll .qty b { min-width: 42px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.quantity-label { display: block; color: var(--dim); font-size: 10px; font-weight: 400; line-height: 1.1; }
+.collection-art:focus-visible, .collection-details:focus-visible, .coll .qty button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+@media (min-width: 600px) {
+  .coll .cards li { grid-template-columns: 120px minmax(0, 1fr); gap: 10px 20px; padding: 16px; }
+  .collection-details .info .nm { font-size: 21px; }
+  .collection-details .info .tl, .collection-details .alt-name { font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .coll .cards li { grid-template-columns: 88px minmax(0, 1fr); gap: 8px 12px; padding: 10px; }
+  .collection-details .info .nm { font-size: 16px; }
+}
 .app main.scan-main { display: flex; flex-direction: column; overflow: hidden; }
 .scan-main .scan { flex: 1; min-height: 0; height: auto; }
 .cube-workspace .cta, .import-panel .cta { padding: 12px 18px; }

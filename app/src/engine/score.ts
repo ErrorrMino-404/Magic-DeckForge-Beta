@@ -44,7 +44,12 @@ const TOKEN_CLAUSE = /\bcreates?\b[^.;]*?\btokens?\b/gi;
 /** Tema tribale del comandante: il tipo di creatura che il suo testo richiede. */
 export function tribeOf(cmd: Card): string | null {
   const own = creatureTypes(cmd);
-  const text = cmd.x;
+  // Il nome della carta nel suo stesso testo non dichiara un tema tribale.
+  // "When Spiders-Man enters" faceva scattare il bonus Spider perche'
+  // tribeRegex accetta correttamente anche il plurale "Spiders".
+  const selfName = cmd.n.split(' // ')[0].split(',')[0].trim();
+  const escapedName = selfName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const text = selfName ? cmd.x.replace(new RegExp(escapedName, 'gi'), ' ') : cmd.x;
   const senzaPedine = text.replace(TOKEN_CLAUSE, ' ');
   // "altri Goblin che controlli", "Elfi che controlli": il tipo compare nel testo.
   for (const t of own) {
@@ -131,6 +136,17 @@ const PAYOFF_ENABLERS: Record<string, string[]> = {
  * pescata, che resta a 16 carte contro le 24 di prima.
  */
 const ENABLER_BONUS = 0.28;
+// Abbastanza per includere un nucleo preparato senza riempire tutti gli slot:
+// sul backup reale di Codie 0,55 ne prendeva 23/23, 0,37 ne prende 10/23.
+const PREPARED_SPELL_BONUS = 0.37;
+
+/** Una carta con un lato magia che la sua creatura puo' lanciare da preparata. */
+export function hasPreparedSpell(c: Card): boolean {
+  const [front, back] = c.t.split(' // ');
+  return !!back && /\bCreature\b/.test(front)
+    && /\b(?:Instant|Sorcery)\b/.test(back)
+    && /\bprepared\b/i.test(c.x);
+}
 
 export interface SynergyCtx {
   tags: TagIndex;
@@ -138,6 +154,12 @@ export interface SynergyCtx {
   tribe: string | null;
   /** Tag che accendono l'abilita' del comandante. Vuoto per la maggior parte. */
   enablers: Set<string>;
+  /** Il comandante produce pedine creatura artefatto: conta anche chi le rimpiazza o ne crea altre. */
+  artifactCreatureTokens: boolean;
+  /** Il comandante ricompensa il lancio di magie preparate. */
+  preparedSpellPayoff: boolean;
+  /** Il comandante premia esplicitamente creature equipaggiate o abilita' di equipaggiare. */
+  equipmentPayoff: boolean;
 }
 
 export function synergyCtx(tags: TagIndex, commander: Card): SynergyCtx {
@@ -145,7 +167,10 @@ export function synergyCtx(tags: TagIndex, commander: Card): SynergyCtx {
   for (const slug of tags.slugs(commander.o)) {
     for (const e of PAYOFF_ENABLERS[slug] ?? []) enablers.add(e);
   }
-  return { tags, commander, tribe: tribeOf(commander), enablers };
+  const artifactCreatureTokens = /\bcreat(?:e|es)\b[^.;]*\bartifact creature tokens?\b/i.test(commander.x);
+  const preparedSpellPayoff = /\b(?:cast|copy) (?:a |the |that )?prepared spell\b/i.test(commander.x);
+  const equipmentPayoff = /\b(?:equipped|equip abilities|Equipment)\b/i.test(commander.x);
+  return { tags, commander, tribe: tribeOf(commander), enablers, artifactCreatureTokens, preparedSpellPayoff, equipmentPayoff };
 }
 
 /**
@@ -165,6 +190,26 @@ export function synergy(ctx: SynergyCtx, c: Card): number {
 
   if (ctx.enablers.size && ctx.tags.slugs(c.o).some((slug) => ctx.enablers.has(slug))) {
     s += ENABLER_BONUS;
+  }
+  // I tag delle creature con un lato magia preparata descrivono spesso il
+  // loro effetto (surveil, pedine, danni), non il fatto che quel lato possa
+  // essere lanciato. Codie altrimenti sceglieva zero magie preparate su 23
+  // possedute e premiava invece chi le prepara senza averne bersagli.
+  if (ctx.preparedSpellPayoff && hasPreparedSpell(c)) s += PREPARED_SPELL_BONUS;
+  if (ctx.equipmentPayoff && /\bEquipment\b/.test(c.t.split(' // ')[0])) s += 0.10;
+  if (ctx.artifactCreatureTokens) {
+    // Un effetto di sostituzione come quello di Visitatore Draconico non
+    // condivide tag con il generatore: il coseno da solo gli assegna zero.
+    // Richiediamo il testo effettivo, per non premiare ogni generico "token-replacer".
+    if (/\bartifact tokens? would be created under your control\b/i.test(c.x)
+      && /\bcreat(?:e|ed)\b[^.;]*\bDragon creature tokens?\b[^.;]*\binstead\b/i.test(c.x)) {
+      s += 0.65;
+    } else if (ctx.tags.has(c.o, 'repeatable-artifact-tokens')
+      && /\bThopter artifact creature tokens?\b/i.test(c.x)) {
+      s += 0.35;
+    } else if (/\bcreat(?:e|es)\b[^.;]*\bThopter artifact creature tokens?\b/i.test(c.x)) {
+      s += 0.25;
+    }
   }
   return Math.min(1, s);
 }

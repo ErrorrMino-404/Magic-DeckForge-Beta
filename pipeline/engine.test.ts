@@ -189,7 +189,7 @@ section('3. tribeOf() / synergy(): word-boundary rotto');
   );
 
   // synergy(): bonus tribale per non-creature che nominano la tribu' (score.ts riga 52).
-  const ctx: SynergyCtx = { tags: tagIndex, commander: cmd, tribe: 'Goblin', enablers: new Set() };
+  const ctx: SynergyCtx = { tags: tagIndex, commander: cmd, tribe: 'Goblin', enablers: new Set(), artifactCreatureTokens: false, preparedSpellPayoff: false, equipmentPayoff: false };
   const nonCreatureTribal: Card = {
     o: 'TEST-ANTHEM', n: 'Test Goblin Anthem', s: 'bbbbb',
     m: '{1}{R}', v: 2, t: 'Enchantment',
@@ -760,6 +760,7 @@ section('tribu e ponte di sinergia');
 {
   const imrahil = cards.find((c) => c.n === 'Prince Imrahil the Fair');
   const krenko = cards.find((c) => c.n === 'Krenko, Mob Boss');
+  const spidersMan = cards.find((c) => c.n === 'Spiders-Man, Heroic Horde');
 
   // Crea pedine "1/1 white Human Soldier" ed e' lui stesso Human: non basta.
   check('un comandante che crea pedine del proprio tipo non e tribale',
@@ -771,6 +772,10 @@ section('tribu e ponte di sinergia');
   check('la tribu vera sopravvive al taglio della clausola pedina',
     krenko !== undefined && tribeOf(krenko) === 'Goblin',
     krenko ? `tribu=${tribeOf(krenko)}` : 'comandante non nel catalogo');
+
+  check('il nome del comandante nel testo non crea una falsa tribu',
+    spidersMan !== undefined && tribeOf(spidersMan) === null,
+    spidersMan ? `tribu=${tribeOf(spidersMan)}` : 'comandante non nel catalogo');
 
   if (imrahil) {
     const ctx = synergyCtx(tagIndex, imrahil);

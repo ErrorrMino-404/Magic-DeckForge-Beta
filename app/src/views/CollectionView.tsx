@@ -300,20 +300,23 @@ export default function CollectionView() {
               <li key={owned.o}>
                 {/* Immagine e nome aprono la scheda; i pulsanti quantita'
                     restano fuori, altrimenti ogni +1 aprirebbe la carta. */}
-                <button className="inspect" onClick={() => setInspect({ card, qty: owned.qty })}
+                <button className="collection-art" onClick={() => setInspect({ card, qty: owned.qty })}
                   aria-label={`Dettagli di ${card.it || card.n}`}>
-                  <img src={imageUrl(card)} alt="" loading="lazy" />
-                  <div className="info">
+                  <img src={imageUrl(card, 'normal')} alt="" loading="lazy" width="104" height="145" />
+                </button>
+                <button className="collection-details" onClick={() => setInspect({ card, qty: owned.qty })}
+                  aria-label={`Scheda di ${card.it || card.n}`}>
+                  <span className="info">
                     <span className="nm">{card.it || card.n}</span>
                     {card.it && <span className="alt-name">{card.n}</span>}
                     <span className="tl">{card.t}</span>
                     <span className="tl">{card.set ? `${card.setName || card.set.toUpperCase()} (${card.set.toUpperCase()})` : 'Espansione non disponibile'}</span>
-                  </div>
+                  </span>
                 </button>
-                <div className="qty">
-                  <button disabled={backupBusy || editBusy} aria-label={`Diminuisci ${card.n}`} onClick={() => void bump(owned, -1)}>-</button>
-                  <b>{owned.qty}</b>
-                  <button disabled={backupBusy || editBusy} aria-label={`Aumenta ${card.n}`} onClick={() => void bump(owned, +1)}>+</button>
+                <div className="qty" role="group" aria-label={`Quantità di ${card.it || card.n}`}>
+                  <button disabled={backupBusy || editBusy} aria-label={`Diminuisci ${card.n}`} onClick={() => void bump(owned, -1)}><span aria-hidden="true">−</span></button>
+                  <b aria-live="polite" aria-atomic="true">{owned.qty}<span className="quantity-label">{owned.qty === 1 ? 'copia' : 'copie'}</span></b>
+                  <button disabled={backupBusy || editBusy} aria-label={`Aumenta ${card.n}`} onClick={() => void bump(owned, +1)}><span aria-hidden="true">+</span></button>
                 </div>
               </li>
             ))}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Card } from '../app/src/types.ts';
 import { TagIndex } from '../app/src/engine/tagindex.ts';
+import { hasPreparedSpell, synergy, synergyCtx } from '../app/src/engine/score.ts';
 import { buildCommanderDeck, deckTotal } from '../app/src/engine/build.ts';
 import {
   commandersForCard, playableUnder, type OwnedCard,
@@ -42,6 +43,109 @@ const bomb = card({ o: 'bomb', n: 'Expensive Bomb', m: '{7}{R}', v: 8, i: 8, c: 
 const plains = card({ o: 'plains', n: 'Plains', m: '', v: 0, t: 'Basic Land - Plains', i: 1, p: 1 });
 const mountain = card({ o: 'mountain', n: 'Mountain', m: '', v: 0, t: 'Basic Land - Mountain', i: 8, p: 8 });
 const utilityLand = card({ o: 'cave', n: 'Goblin Cave', m: '', v: 0, t: 'Land', i: 8, p: 8 });
+
+// Vraska crea pedine creatura artefatto; un effetto che le sostituisce con
+// Draghi non condivide alcun tag con lei. Senza il ponte, il Visitatore restava
+// fuori dal pool inviato all'assistente anche se era posseduto e giocabile.
+{
+  const vraska = card({
+    o: 'vraska-stone', n: 'Vraska, Soul of Stone', i: 11, c: 11,
+    t: 'Legendary Creature — Gorgon',
+    x: 'Artifact creatures you control have vigilance. Whenever you cast a noncreature spell, create a 1/1 colorless Sculpture Treasure artifact creature token.',
+  });
+  const dragon = card({
+    o: 'visitor', n: 'Draconic Visitor', i: 8, c: 8, e: 39000,
+    t: 'Creature — Dragon',
+    x: 'Flying. If one or more artifact tokens would be created under your control, that many 5/5 red Dragon creature tokens with flying are created instead.',
+  });
+  const thopter = card({
+    o: 'thopters', n: 'Thopter Engine', i: 2, c: 2, e: 39000,
+    t: 'Legendary Creature — Artificer',
+    x: 'Whenever you scry, create a 1/1 colorless Thopter artifact creature token with flying.',
+  });
+  const unrelated = card({ o: 'unrelated', n: 'Generic Dragon', i: 8, c: 8, e: 39000, t: 'Creature — Dragon' });
+  const artifactTags = new TagIndex([{ s: 'repeatable-artifact-tokens', d: '' }], { thopters: [0] });
+  const ctx = synergyCtx(artifactTags, vraska);
+  assert.ok(synergy(ctx, dragon) > 0.6);
+  assert.ok(synergy(ctx, thopter) > 0.3);
+  assert.equal(synergy(ctx, unrelated), 0);
+  const decoys = Array.from({ length: 120 }, (_, i) => card({
+    o: `decoy-${i}`, n: `Decoy ${i}`, i: 8, c: 8, e: 200 + i,
+  }));
+  const entries = selectPool([...decoys, dragon, thopter], vraska, artifactTags, 100);
+  assert.ok(entries.some(e => e.card.o === dragon.o), 'il Visitatore deve arrivare al modello');
+  assert.ok(entries.some(e => e.card.o === thopter.o), 'il generatore di Totteri deve arrivare al modello');
+}
+
+// Codie copia solo le magie preparate: chi rende una creatura "prepared"
+// senza avere un lato magia non basta ad accendere la sua abilita'.
+{
+  const codie = card({
+    o: 'ravenous-codie', n: 'Codie, Ravenous Codex', i: 31, c: 0,
+    t: 'Legendary Artifact Creature — Book Construct',
+    x: 'Whenever you cast a prepared spell, copy it. {W}{U}{B}{R}{G}, {T}: Each creature you control becomes prepared.',
+  });
+  const prepared = (i: number) => card({
+    o: `prepared-${i}`, n: `Prepared ${i} // Spell ${i}`, i: 8, c: 8,
+    e: 39000, t: 'Creature — Wizard // Sorcery',
+    x: 'This creature enters prepared. // Draw a card.',
+  });
+  const tomekeeper = card({
+    o: 'tomekeeper', n: 'Tomekeeper', i: 0, e: 39000,
+    t: 'Artifact Creature — Construct', x: 'When this creature enters, target creature becomes prepared.',
+  });
+  const adventure = card({
+    o: 'adventure', n: 'Wizard // Spell', i: 8, e: 39000,
+    t: 'Creature — Wizard // Sorcery', x: 'Flying // Draw a card.',
+  });
+  const codieTags = new TagIndex([], {});
+  const ctx = synergyCtx(codieTags, codie);
+  assert.ok(ctx.preparedSpellPayoff);
+  assert.ok(hasPreparedSpell(prepared(0)));
+  assert.ok(!hasPreparedSpell(tomekeeper));
+  assert.ok(!hasPreparedSpell(adventure));
+  assert.ok(synergy(ctx, prepared(0)) > synergy(ctx, tomekeeper));
+  assert.equal(synergy(synergyCtx(codieTags, commander), prepared(0)), 0,
+    'il bonus non deve cambiare gli altri comandanti');
+  const filler = Array.from({ length: 90 }, (_, i) => card({
+    o: `filler-${i}`, n: `Filler ${i}`, i: 8, c: 8, e: 4000 + i,
+  }));
+  const preparedCards = Array.from({ length: 12 }, (_, i) => prepared(i));
+  const pool = [...filler, ...preparedCards, tomekeeper, adventure];
+  const entries = selectPool(pool, codie, codieTags, 30);
+  assert.ok(entries.some(e => hasPreparedSpell(e.card)), 'le magie preparate devono arrivare all assistente');
+  const owned = [codie, ...pool].map(c => ({ card: c, qty: 1 }));
+  const deck = buildCommanderDeck(owned, codie, codieTags, { assumeBasics: true });
+  assert.equal(deckTotal(deck), 100);
+  assert.ok(deck.spells.filter(hasPreparedSpell).length >= 3, 'Codie deve avere magie preparate da copiare');
+}
+
+// Lo sconto di Éowyn rende gli Equipment piu' utili anche se i tag non
+// condividono parole con quelli della comandante. Il bonus non vale altrove.
+{
+  const eowyn = card({
+    o: 'eowyn-equipment', n: 'Eowyn', i: 1, c: 1,
+    t: 'Legendary Creature — Human Knight',
+    x: 'If that creature is equipped, it gains first strike. Equip abilities you activate cost {1} less to activate.',
+  });
+  const equipment = Array.from({ length: 12 }, (_, i) => card({
+    o: `equipment-${i}`, n: `Equipment ${i}`, i: 0, e: 39000,
+    t: 'Artifact — Equipment', x: 'Equipped creature gets +1/+1. Equip {2}.',
+  }));
+  const equipmentTags = new TagIndex([], {});
+  assert.ok(synergy(synergyCtx(equipmentTags, eowyn), equipment[0]) > 0);
+  assert.equal(synergy(synergyCtx(equipmentTags, commander), equipment[0]), 0);
+  const filler = Array.from({ length: 80 }, (_, i) => card({
+    o: `equip-filler-${i}`, n: `Filler ${i}`, i: 1, c: 1, e: 30000 + i,
+  }));
+  const pool = [...filler, ...equipment];
+  assert.ok(selectPool(pool, eowyn, equipmentTags, 20)
+    .some(e => e.card.o === equipment[0].o));
+  const deck = buildCommanderDeck([eowyn, ...pool].map(c => ({ card: c, qty: 1 })),
+    eowyn, equipmentTags, { assumeBasics: true });
+  assert.ok(deck.spells.some(c => c.o === equipment[0].o));
+  assert.equal(deckTotal(deck), 100);
+}
 
 function spells(prefix: string, count: number): OwnedCard[] {
   return Array.from({ length: count }, (_, i) => ({
