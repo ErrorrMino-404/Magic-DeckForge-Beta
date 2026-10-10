@@ -3,13 +3,15 @@ import { BY_ID, db } from '../db';
 import { useProfiles } from '../profiles';
 import type { Cube, Owned } from '../types';
 import { PAIRS, THEMES, DEFAULT_QUOTAS, SECTIONS, SECTION_NAMES, analyzePair, counts, evidence, poolFrom, section, suggestArchetypes } from '../engine/cube';
-import CardSheet from '../CardSheet';
+import { useNavigation } from '../navigation';
+import { liveQuery } from 'dexie';
 import ManaText from '../ManaText';
 import { downloadJson } from '../CollectionImport';
 
 const freshCube = (active: string): Cube => ({ id: crypto.randomUUID(), name: 'Il nostro cubo', profileIds: [active], cards: [], locked: [], excluded: [], sources: {}, quotas: { ...DEFAULT_QUOTAS }, archetypes: {}, createdAt: Date.now(), updatedAt: Date.now() });
 
-export default function CubeView({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
+export default function CubeView() {
+  const { openCard } = useNavigation();
   const { profiles, active } = useProfiles();
   const [cube, setCube] = useState<Cube>(() => freshCube(active));
   const [saved, setSaved] = useState<Cube[]>([]);
@@ -17,7 +19,7 @@ export default function CubeView({ onDirtyChange }: { onDirtyChange: (dirty: boo
   const [phase, setPhase] = useState<'setup' | 'archetypes' | 'list'>('setup');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
-  const [inspect, setInspect] = useState<string | null>(null);
+  const setInspect = (id: string) => { const card = BY_ID.get(id); if (card) openCard(card); };
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -25,13 +27,16 @@ export default function CubeView({ onDirtyChange }: { onDirtyChange: (dirty: boo
   const worker = useRef<Worker | null>(null);
   useEffect(() => () => worker.current?.terminate(), []);
   useEffect(() => {
-    onDirtyChange(dirty);
     const warn = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = ''; } };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, onDirtyChange]);
+  }, [dirty]);
   const update = (next: Partial<Cube>) => { setCube(c => ({ ...c, ...next })); setDirty(true); setMessage(''); };
   useEffect(() => { void Promise.all([db.owned.toArray(), db.cubes.orderBy('updatedAt').reverse().toArray()]).then(([owned, list]) => { setRows(owned); setSaved(list); }).catch(e => setError(String(e))); }, []);
+  useEffect(() => {
+    const subscription = liveQuery(() => db.owned.toArray()).subscribe({ next: setRows, error: e => setError(String(e)) });
+    return () => subscription.unsubscribe();
+  }, []);
   const pool = useMemo(() => poolFrom(rows, BY_ID, cube.profileIds), [rows, cube.profileIds]);
   const cards = useMemo(() => [...pool.values()].map(p => p.card), [pool]);
   const analyses = useMemo(() => Object.fromEntries(PAIRS.map(p => [p.id, analyzePair(cards, p.mask)])), [cards]);
@@ -96,7 +101,7 @@ export default function CubeView({ onDirtyChange }: { onDirtyChange: (dirty: boo
         <h3>Disponibili da aggiungere</h3><p>Prime 24 corrispondenze: usa ricerca e sezione per trovare alternative.</p><div className="available-cards">{additions.map(c => <div key={c.o}><button className="text-button" onClick={() => setInspect(c.o)}>{c.it || c.n}<small>{SECTION_NAMES[section(c)]} · mana {c.v}</small></button><button className="chip" aria-label={`Aggiungi ${c.n}`} onClick={() => update({ cards: [...cube.cards, c.o] })}>+</button></div>)}</div>
       </section>
     </>}
-    {inspect && BY_ID.get(inspect) && <CardSheet card={BY_ID.get(inspect)!} onClose={() => setInspect(null)} />}
+
     </fieldset>
   </div>;
 }

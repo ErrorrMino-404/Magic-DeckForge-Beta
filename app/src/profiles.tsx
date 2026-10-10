@@ -12,7 +12,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const refresh = async () => { setProfiles(await db.profiles.toArray()); };
   useEffect(() => { void (async () => {
     await db.open();
-    if (!await db.profiles.count()) await db.profiles.add({ id: 'default', name: 'La mia collezione', createdAt: Date.now() });
+    await db.transaction('rw', db.profiles, async () => {
+      if (!await db.profiles.count()) await db.profiles.add({ id: 'default', name: 'La mia collezione', createdAt: Date.now() });
+    });
     const list = await db.profiles.toArray();
     const saved = (await db.meta.get('activeProfile'))?.value;
     setActive(list.some(p => p.id === saved) ? String(saved) : list[0].id);

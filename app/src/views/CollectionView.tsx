@@ -5,7 +5,10 @@ import { cardById, db } from '../db';
 
 import { COLORS, FORMATS, colorsOf, imageUrl, isLegal, type Card, type Owned, type FormatName } from '../types';
 import { TYPE_LABEL, countByType, countByTribe, primaryType, tribesOf, type CardType } from '../card-facets';
-import CardSheet from '../CardSheet';
+import { liveQuery } from 'dexie';
+import { useNavigation } from '../navigation';
+import { useSavedDecks } from '../use-saved-decks';
+import { deckMembershipCounts } from '../card-usage';
 import FilterPanel from '../FilterPanel';
 import ManaText from '../ManaText';
 import { COLOR_LABELS, collectionExpansions, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
@@ -16,7 +19,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Operazione non riuscita.';
 }
 
-export default function CollectionView() {
+export default function CollectionView({ focusedCard }: { focusedCard?: string }) {
+  const { openCard, navigate } = useNavigation();
+  const { decks, error: decksError } = useSavedDecks();
   const { active } = useProfiles();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -36,7 +41,6 @@ export default function CollectionView() {
   const toggleColor = (color: string) => setColorFilters(current => current.includes(color) ? current.filter(c => c !== color) : [...current, color]);
   const [typeFilter, setTypeFilter] = useState<CardType | null>(null);
   const [tribeFilter, setTribeFilter] = useState<string | null>(null);
-  const [inspect, setInspect] = useState<{ card: Card; qty: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,7 +56,13 @@ export default function CollectionView() {
     }
   }, [active]);
 
-  useEffect(() => { void load() }, [load]);
+  useEffect(() => {
+    const subscription = liveQuery(() => db.owned.where('profileId').equals(active).reverse().sortBy('addedAt')).subscribe({
+      next: owned => { setRows(owned.map(owned => ({ owned, card: cardById(owned.o) }))); setLoading(false); setError(null); },
+      error: error => { setError(errorMessage(error)); setLoading(false); },
+    });
+    return () => subscription.unsubscribe();
+  }, [active]);
 
   const bump = useCallback(async (o: Owned, d: number) => {
     if (editing.current) return;
@@ -101,7 +111,7 @@ export default function CollectionView() {
   const knownRows = useMemo(() => rows.filter((row): row is Row & { card: Card } => row.card !== undefined), [rows]);
   const unknownCount = rows.length - knownRows.length;
   const expansions = useMemo(() => collectionExpansions(knownRows), [knownRows]);
-  const shown = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const n = q.trim().toLowerCase();
     return knownRows.filter((r) => {
       if (n && !r.card.n.toLowerCase().includes(n) && !(r.card.it ?? '').toLowerCase().includes(n)) return false;
@@ -134,6 +144,9 @@ export default function CollectionView() {
     return { total, unique: knownRows.length, byColor, colorless, byFormat };
   }, [knownRows]);
 
+  const shown = focusedCard ? knownRows.filter(row => row.card.o === focusedCard) : filteredRows;
+  const usageCounts = useMemo(() => deckMembershipCounts(decks, knownRows.map(row => row.card)), [knownRows, decks]);
+
   const activeFilters = [
     ...(expansionFilter !== null ? [{ key: 'expansion', label: expansions.find(s => s.key === expansionFilter)?.label || expansionFilter.toUpperCase() || 'Espansione non disponibile', clear: () => setExpansionFilter(null) }] : []),
     ...(typeFilter ? [{ key: 'type', label: TYPE_LABEL[typeFilter], clear: () => setTypeFilter(null) }] : []),
@@ -151,6 +164,8 @@ export default function CollectionView() {
     <div className="coll">
       <div className="dhead"><h2>Collezione</h2><span>Il tuo archivio</span></div>
       <BackupControls onImported={load} busy={backupBusy || editBusy} setBusy={setBackupBusy} />
+      {decksError && <p className="err" role="alert">Impossibile leggere i mazzi condivisi.</p>}
+      {focusedCard && <p className="hint">Carta selezionata · <button className="linky" onClick={() => navigate('collection')}>Mostra tutta la collezione</button></p>}
       {error && <p className="err" role="alert">Collezione: {error}</p>}
       {unknownCount > 0 && (
         <p className="err" role="status">
@@ -162,6 +177,7 @@ export default function CollectionView() {
         <div className="pad empty">
           <h2>{unknownCount ? 'Nessuna carta riconosciuta' : 'Collezione vuota'}</h2>
           <p>{unknownCount ? 'Le righe sconosciute restano conservate e saranno incluse nei backup.' : "Scansiona la prima carta e comparira' qui."}</p>
+          <button className="cta" onClick={() => navigate('scan')}>Scansiona una carta</button>
         </div>
       ) : (
         <>
@@ -204,6 +220,7 @@ export default function CollectionView() {
 
           </details>
 
+          {!focusedCard && <>
           <div className="filter-toolbar">
             <button className="chip" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
               Filtri{activeFilters.length ? ` (${activeFilters.length})` : ''}
@@ -291,23 +308,25 @@ export default function CollectionView() {
             onChange={(e) => setQ(e.target.value)}
             aria-label="Filtra la collezione"
           />
+          </>}
 
-          {inspect && <CardSheet card={inspect.card} owned={inspect.qty} onClose={() => setInspect(null)} />}
 
-          {shown.length === 0 && <p className="empty">Nessuna carta corrisponde alla ricerca. Modifica o azzera i filtri.</p>}
+
+          {shown.length === 0 && <p className="empty">{focusedCard ? 'Non possiedi questa carta nella collezione selezionata.' : 'Nessuna carta corrisponde alla ricerca. Modifica o azzera i filtri.'}</p>}
           <ul className="cards">
             {shown.map(({ card, owned }) => (
               <li key={owned.o}>
                 {/* Immagine e nome aprono la scheda; i pulsanti quantita'
                     restano fuori, altrimenti ogni +1 aprirebbe la carta. */}
-                <button className="collection-art" onClick={() => setInspect({ card, qty: owned.qty })}
+                <button className="collection-art" onClick={() => openCard(card)}
                   aria-label={`Dettagli di ${card.it || card.n}`}>
                   <img src={imageUrl(card, 'normal')} alt="" loading="lazy" width="104" height="145" />
                 </button>
-                <button className="collection-details" onClick={() => setInspect({ card, qty: owned.qty })}
+                <button className="collection-details" onClick={() => openCard(card)}
                   aria-label={`Scheda di ${card.it || card.n}`}>
                   <span className="info">
                     <span className="nm">{card.it || card.n}</span>
+                    {!!usageCounts.get(card.o) && <span className="usage-badge">In {usageCounts.get(card.o)} {usageCounts.get(card.o) === 1 ? 'mazzo' : 'mazzi'}</span>}
                     {card.it && <span className="alt-name">{card.n}</span>}
                     <span className="tl">{card.t}</span>
                     <span className="tl">{card.set ? `${card.setName || card.set.toUpperCase()} (${card.set.toUpperCase()})` : 'Espansione non disponibile'}</span>

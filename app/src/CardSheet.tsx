@@ -2,7 +2,12 @@ import ManaText from './ManaText';
 import CardPrices from './CardPrices';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getTagIndex } from './db';
+import { db, getTagIndex } from './db';
+import { liveQuery } from 'dexie';
+import { useProfiles } from './profiles';
+import { useNavigation } from './navigation';
+import { useSavedDecks } from './use-saved-decks';
+import { decksForCard } from './card-usage';
 import { ROLE_LABEL, TYPE_LABEL, primaryType, tribesOf } from './card-facets';
 import { FORMATS, colorsOf, imageUrl, isLegal, type Card } from './types';
 
@@ -23,12 +28,26 @@ function renderRules(text: string) {
 
 interface Props {
   card: Card;
-  /** Quante ne possiedi, se la scheda si apre dalla collezione. */
-  owned?: number;
+  required?: number;
+  inCollection?: boolean;
+  onBack?: () => void;
   onClose: () => void;
 }
 
-export default function CardSheet({ card, owned, onClose }: Props) {
+export default function CardSheet({ card, required, inCollection, onBack, onClose }: Props) {
+  const { active, profiles } = useProfiles();
+  const { openDeck, openCollection } = useNavigation();
+  const { decks, error, loading } = useSavedDecks();
+  const usage = useMemo(() => decksForCard(decks, card), [decks, card]);
+  const [owned, setOwned] = useState<number | null>(null);
+  const [ownedError, setOwnedError] = useState('');
+  useEffect(() => {
+    const subscription = liveQuery(() => db.owned.get([active, card.o])).subscribe({
+      next: row => { setOwned(row?.qty ?? 0); setOwnedError(''); },
+      error: error => setOwnedError(String(error)),
+    });
+    return () => subscription.unsubscribe();
+  }, [active, card.o]);
   const [showEnglish, setShowEnglish] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -77,6 +96,7 @@ export default function CardSheet({ card, owned, onClose }: Props) {
           <span>{TYPE_LABEL[primaryType(card)]}</span>
           <button ref={closeButton} className="close" onClick={onClose} aria-label="Chiudi scheda carta">✕</button>
         </div>
+        {onBack && <button className="context-back" onClick={onBack}>← Torna alla schermata precedente</button>}
 
         <div className="csbody">
           <img className="csart" src={imageUrl(card, 'normal')} alt="" loading="lazy" />
@@ -124,9 +144,25 @@ export default function CardSheet({ card, owned, onClose }: Props) {
               {card.e != null && ` · #${card.e.toLocaleString('it')} su EDHREC`}
             </p>
 
-            {owned != null && (
-              <p className="csline muted">Ne possiedi {owned.toLocaleString('it')}</p>
-            )}
+            <section className="card-connections" aria-label="Collezione e mazzi">
+              <h4>La tua collezione</h4>
+              {ownedError ? <p role="alert">Quantità non disponibile.</p> : <p>
+                {owned === null ? 'Carico la quantità…' : `Possiedi ${owned.toLocaleString('it')} copie`}
+                {` · ${profiles.find(profile => profile.id === active)?.name ?? 'Collezione selezionata'}`}
+                {required !== undefined && <><br />Richieste nel mazzo aperto: {required}
+                  {owned !== null && required > owned && <strong className="err"> · Mancano {required - owned}</strong>}</>}
+              </p>}
+              {!inCollection && <button className="chip" onClick={() => openCollection(card)}>Vedi nella collezione</button>}
+              <h4>{loading ? 'Carico i mazzi…' : `Presente in ${usage.length} ${usage.length === 1 ? 'mazzo' : 'mazzi'}`}</h4>
+              {error ? <p className="err" role="alert">Impossibile leggere i mazzi. Riapri la scheda per riprovare.</p> : <>
+                {!loading && !usage.length && <p>Nessun mazzo salvato contiene questa carta.</p>}
+                <ul className="card-deck-links">{usage.map(({ deck, count, commander }) => <li key={deck.id}>
+                  <button onClick={() => openDeck(deck)}><strong>{deck.name}</strong>
+                    <span>{commander ? 'Comandante' : 'Nel mazzo'} · {count} {count === 1 ? 'copia' : 'copie'} <span aria-hidden="true">→</span></span></button>
+                </li>)}</ul>
+              </>}
+              <small>Mazzi condivisi tra tutte le persone. La presenza nelle liste non riserva le copie della collezione.</small>
+            </section>
             <CardPrices key={card.o} oracle={card.o} />
           </div>
         </div>

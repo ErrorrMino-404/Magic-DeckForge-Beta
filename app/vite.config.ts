@@ -28,7 +28,7 @@ export default defineConfig({
     ...(https ? [basicSsl()] : []),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['icon.svg', 'favicon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'],
       manifest: false,          // il manifest e scritto a mano in public/
       workbox: {
         // Il codice dell app va precaricato, altrimenti senza rete si apre

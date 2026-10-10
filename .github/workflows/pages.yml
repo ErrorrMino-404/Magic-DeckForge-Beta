@@ -43,6 +43,7 @@ jobs:
       - name: Verifica prezzi e compila il sito
         run: |
           node pipeline/card-prices.test.ts
+          node pipeline/card-usage.test.ts
           npm --prefix app run build
 
       - uses: actions/upload-pages-artifact@v3
