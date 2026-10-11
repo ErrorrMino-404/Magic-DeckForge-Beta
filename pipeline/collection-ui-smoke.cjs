@@ -27,6 +27,14 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || path.join(runtime,
       await db.owned.bulkPut(cards.map((c, i) => ({ profileId: 'default', o: c.o, qty: i === 0 ? 1 : 4, foil: 0, addedAt: Date.now() - i * 1000 })));
     });
     await page.getByRole('button', { name: 'Collezione', exact: true }).click();
+    // La vista predefinita e' la griglia di immagini: ogni carta apre la scheda.
+    await page.locator('.card-grid li').first().waitFor();
+    assert.equal(await page.locator('.card-grid li').count(), 6);
+    await page.getByRole('button', { name: 'Colore: Rosso' }).click();
+    assert.equal(await page.locator('.card-grid li').count(), 1);
+    await page.getByRole('button', { name: 'Colore: Rosso' }).click();
+    // Le quantita' si modificano dalla lista.
+    await page.getByRole('button', { name: 'Lista con quantità' }).click();
     await page.locator('.cards li').first().waitFor();
     console.log('Collection ready');
     const first = page.locator('.cards li').first();

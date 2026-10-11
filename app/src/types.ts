@@ -58,7 +58,8 @@ export const FORMATS: FormatName[] = [
 export const formatBit = (f: FormatName) => 1 << FORMATS.indexOf(f);
 export const isLegal = (c: Card, f: FormatName) => (c.l & formatBit(f)) !== 0;
 
-export const imageUrl = (c: Card, size: 'small' | 'normal' = 'small') =>
+/** 'art_crop' e' la sola illustrazione, senza cornice: serve per gli sfondi. */
+export const imageUrl = (c: Card, size: 'small' | 'normal' | 'art_crop' = 'small') =>
   `https://cards.scryfall.io/${size}/front/${c.s[0]}/${c.s[1]}/${c.s}.jpg`;
 
 /** Una terra base in un mazzo salvato: nome stampato, colore, quante copie. */

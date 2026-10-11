@@ -237,6 +237,8 @@ async function main() {
     const collection = await context.newPage();
     await collection.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout });
     await collection.getByRole('button', { name: 'Collezione', exact: true }).click();
+    // La collezione si apre a griglia: le quantita' si leggono dalla lista.
+    await collection.getByRole('button', { name: 'Lista con quantità', exact: true }).click();
     const savedRow = collection.locator('.cards li').filter({ hasText: 'Lightning Bolt' });
     await savedRow.waitFor({ state: 'visible', timeout });
     ok(await savedRow.locator('.qty b').textContent() === '1', 'scanned card did not persist');
@@ -272,7 +274,7 @@ async function main() {
     });
     await collection.getByRole('status').filter({ hasText: /1 mazzi importati/ }).waitFor({ state: 'visible', timeout });
     await collection.getByRole('button', { name: 'Mazzi', exact: true }).click();
-    await collection.locator('.notice').waitFor({ state: 'visible' });
+    await collection.locator('.deck-start').waitFor({ state: 'visible' });
     await collection.locator('.deck-menu summary').click();
     await collection.getByRole('button', { name: 'Rinomina', exact: true }).click();
     await collection.getByRole('textbox', { name: 'Nome del mazzo' }).fill('Mazzo rinominato');

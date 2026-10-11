@@ -109,6 +109,17 @@ dati salvati. La data mostrata indica la consultazione, non l'ultima vendita.
 Le quotazioni mancanti sono N/D, mai zero; spedizione e finiture speciali etched
 non sono incluse. Nessuna edizione viene attribuita automaticamente alla collezione.
 
+### Andamento del prezzo
+
+Scryfall restituisce solo la quotazione del giorno: lo storico lo costruisce l'app.
+Ogni volta che la scheda di una carta scarica i prezzi (al massimo una volta al
+giorno, come sopra) salva un punto con la **stampa piu' economica**, normale e foil,
+in `localStorage` (`card-price-history-v1:<oracle_id>`, massimo 120 giorni).
+Il grafico mostra 7, 30 o 90 giorni su un asse dei tempi vero: i giorni in cui la
+carta non e' stata aperta restano buchi, non vengono inventati. Con meno di due
+punti nel periodo il grafico non compare e la scheda lo dice. Lo storico e' per
+dispositivo e non entra nei backup.
+
 ## Collezioni personali e cubi condivisi
 
 Il selettore **Collezione di** distingue le persone sul dispositivo. Scanner,
@@ -347,11 +358,28 @@ scegliendo "Creature" sparirebbero le altre voci e non si tornerebbe indietro.
 Nel dettaglio del mazzo compare la composizione, comandante incluso, cosi'
 somma alle 100 carte mostrate accanto.
 
+## Interfaccia
+
+- **Barra in basso sospesa**, con Scansiona al centro: e' il modo principale di far
+  entrare carte nell'app.
+- **Collezione a griglia di immagini** (fitta a 3 colonne, grande a 2) oppure a
+  lista con le quantita'. Copie, foil e presenza nei mazzi stanno sulla carta; i
+  colori e i tipi si filtrano a un tocco, il resto da "Altri filtri".
+- **Nuovo mazzo in due passaggi**: prima il comandante (dalla classifica, come carte
+  grandi, oppure partendo da una carta), poi il bracket con i suoi limiti, poi si
+  costruisce. "Crea a mano dal catalogo" resta per i mazzi fatti carta per carta.
+- **Editor a pile**: le carte di ogni gruppo sono sovrapposte e se ne legge il nome
+  italiano; toccandone una si apre "Sostituisci", con la carta che esce, le
+  alternative della collezione e cosa cambia nel mazzo prima di confermare. La vista
+  a lista resta con i tasti sostituisci/togli. Il salvataggio sta in un riquadro
+  sopra la barra finche' ci sono modifiche.
+
 ## Scheda carta
 
 Toccare una carta - nella collezione o nella lista di un mazzo - apre una scheda
-con immagine, costo, tipo, **testo delle regole**, ruoli coperti, tribu',
-legalita' e rank EDHREC.
+con immagine grande, costo, tipo, **testo delle regole**, ruoli coperti, tribu',
+legalita' formato per formato, rank EDHREC, andamento del prezzo e copie possedute
+(anche foil), modificabili direttamente dalla scheda.
 
 Il testo compare nella lingua stampata sulla carta quando c'e', con l'originale
 inglese a un tocco: e' l'inglese che fa fede quando si discute una regola.

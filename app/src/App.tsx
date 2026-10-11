@@ -138,15 +138,18 @@ function Workspace() {
       {inspection && <CardSheet key={`${active}:${inspection.card.o}`} card={inspection.card} required={inspection.required}
         inCollection={tab === 'collection'} onClose={() => setInspection(null)} onBack={history.length ? back : undefined} /> }
       </div>
+      {/* Barra sospesa: Scansiona sta al centro perche' e' il modo principale
+          di far entrare carte nell'app. L'ordine degli altri resta quello di
+          sempre, solo spostato ai lati. */}
       <nav className="tabs" aria-label="Navigazione principale">
-        <button className={tab === 'scan' ? 'on' : ''} aria-current={tab === 'scan' ? 'page' : undefined} onClick={() => navigate('scan')}>
-          <NavIcon name="scan" /><span>Scansiona</span>
-        </button>
         <button className={tab === 'collection' ? 'on' : ''} aria-current={tab === 'collection' ? 'page' : undefined} onClick={() => navigate('collection')}>
           <NavIcon name="collection" /><span>Collezione</span>
         </button>
         <button className={tab === 'decks' ? 'on' : ''} aria-current={tab === 'decks' ? 'page' : undefined} onClick={() => navigate('decks')}>
           <NavIcon name="decks" /><span>Mazzi</span>
+        </button>
+        <button className={tab === 'scan' ? 'scan-tab on' : 'scan-tab'} aria-current={tab === 'scan' ? 'page' : undefined} onClick={() => navigate('scan')}>
+          <span className="scan-disc"><NavIcon name="scan" /></span><span>Scansiona</span>
         </button>
         <button className={tab === 'cube' ? 'on' : ''} aria-current={tab === 'cube' ? 'page' : undefined} onClick={() => navigate('cube')}><NavIcon name="cube" /><span>Cubo</span></button>
         <button className={tab === 'settings' ? 'on' : ''} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>

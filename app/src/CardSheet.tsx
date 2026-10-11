@@ -40,14 +40,43 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
   const { decks, error, loading } = useSavedDecks();
   const usage = useMemo(() => decksForCard(decks, card), [decks, card]);
   const [owned, setOwned] = useState<number | null>(null);
+  const [foil, setFoil] = useState(0);
   const [ownedError, setOwnedError] = useState('');
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     const subscription = liveQuery(() => db.owned.get([active, card.o])).subscribe({
-      next: row => { setOwned(row?.qty ?? 0); setOwnedError(''); },
+      next: row => { setOwned(row?.qty ?? 0); setFoil(row?.foil ?? 0); setOwnedError(''); },
       error: error => setOwnedError(String(error)),
     });
     return () => subscription.unsubscribe();
   }, [active, card.o]);
+  /**
+   * Copie e foil si correggono dalla scheda, senza tornare alla lista. Le foil
+   * sono un sottoinsieme delle copie: non superano mai il totale, e togliendo
+   * l'ultima copia la riga sparisce dalla collezione come nella lista.
+   */
+  const change = async (field: 'qty' | 'foil', delta: number) => {
+    if (editing) return;
+    setEditing(true);
+    try {
+      await db.transaction('rw', db.owned, async () => {
+        const row = await db.owned.get([active, card.o]);
+        if (field === 'foil') {
+          if (!row) return;
+          await db.owned.put({ ...row, foil: Math.max(0, Math.min(row.qty, row.foil + delta)) });
+          return;
+        }
+        const qty = (row?.qty ?? 0) + delta;
+        if (qty <= 0) { if (row) await db.owned.delete([active, card.o]); return; }
+        await db.owned.put(row ? { ...row, qty, foil: Math.min(row.foil, qty) }
+          : { profileId: active, o: card.o, qty, foil: 0, addedAt: Date.now() });
+      });
+    } catch (error) {
+      setOwnedError(String(error));
+    } finally {
+      setEditing(false);
+    }
+  };
   const [showEnglish, setShowEnglish] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -84,7 +113,6 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
   }, [card.o]);
 
   const tribes = tribesOf(card);
-  const legal = FORMATS.filter((f) => isLegal(card, f));
   const italian = card.it && card.it !== card.n ? card.it : null;
 
   return createPortal(
@@ -99,60 +127,92 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
         {onBack && <button className="context-back" onClick={onBack}>← Torna alla schermata precedente</button>}
 
         <div className="csbody">
-          <img className="csart" src={imageUrl(card, 'normal')} alt="" loading="lazy" />
+          <figure className="cs-hero">
+            <img className="csart" src={imageUrl(card, 'normal')} alt={`Immagine di ${card.n}`} loading="lazy" width="488" height="680" />
+            {italian && <figcaption>Immagine della stampa inglese</figcaption>}
+          </figure>
 
           <div className="csmain">
-            <h3>{italian ?? card.n}</h3>
+            <div className="cs-title">
+              <h3>{italian ?? card.n}</h3>
+              {card.m && <span className="cs-cost"><ManaText text={card.m} /></span>}
+            </div>
             {italian && <p className="csalt">{card.n}</p>}
 
-            <p className="csline">
-              <span className="mv"><ManaText text={card.m || '—'} /></span>
+            <p className="csline cs-type">
               <span>{card.t}</span>
+              {card.pw != null && card.tg != null && <b>{card.pw}/{card.tg}</b>}
+              {card.g === 1 && <span className="gc-badge">Game Changer</span>}
             </p>
 
-            {card.pw != null && card.tg != null && (
-              <p className="csline"><b>{card.pw}/{card.tg}</b></p>
-            )}
+            <section className="cs-owned" aria-label="Copie nella collezione">
+              {ownedError ? <p role="alert" className="err">Quantità non disponibile.</p> : <>
+                <div className="stepper-box">
+                  <span>Copie</span>
+                  <div className="stepper">
+                    <button type="button" disabled={editing || !owned} aria-label={`Togli una copia di ${card.n}`} onClick={() => void change('qty', -1)}>−</button>
+                    <b aria-live="polite">{owned ?? '…'}</b>
+                    <button type="button" disabled={editing || owned === null} aria-label={`Aggiungi una copia di ${card.n}`} onClick={() => void change('qty', 1)}>+</button>
+                  </div>
+                </div>
+                <div className="stepper-box">
+                  <span>di cui foil</span>
+                  <div className="stepper">
+                    <button type="button" disabled={editing || foil <= 0} aria-label={`Togli una foil di ${card.n}`} onClick={() => void change('foil', -1)}>−</button>
+                    <b aria-live="polite" className={foil ? undefined : 'zero'}>{foil}</b>
+                    <button type="button" disabled={editing || !owned || foil >= (owned ?? 0)} aria-label={`Aggiungi una foil di ${card.n}`} onClick={() => void change('foil', 1)}>+</button>
+                  </div>
+                </div>
+              </>}
+            </section>
+            <p className="csline muted">
+              {profiles.find(profile => profile.id === active)?.name ?? 'Collezione selezionata'}
+              {required !== undefined && <> · richieste nel mazzo aperto: {required}
+                {owned !== null && required > owned && <strong className="err"> · mancano {required - owned}</strong>}</>}
+            </p>
+            {!inCollection && <button className="chip" onClick={() => openCollection(card)}>Vedi nella collezione</button>}
 
             {/* Il pezzo per cui esiste questa scheda. Si mostra la lingua che
                 l'utente ha stampata sulla carta; l'inglese resta a un tocco,
                 perche' e' quello che fa fede quando si discute una regola. */}
+            <div className="cs-rules-head">
+              <h4>Testo delle regole</h4>
+              {card.itx && card.itx !== card.x && <div className="seg" role="group" aria-label="Lingua del testo">
+                <button type="button" aria-pressed={!showEnglish} onClick={() => setShowEnglish(false)}>IT</button>
+                <button type="button" aria-pressed={showEnglish} onClick={() => setShowEnglish(true)}>EN</button>
+              </div>}
+            </div>
             <div className="csrules">
               {renderRules(showEnglish ? card.x : (card.itx ?? card.x))
                 ?? <p className="rule muted">Nessun testo di regole.</p>}
+              {card.itx && card.itx !== card.x && <small className="muted">{showEnglish ? 'Testo Oracle in inglese: è quello che fa fede.' : 'Testo stampato in italiano. Per le regole fa fede l’inglese.'}</small>}
             </div>
-
-            {card.itx && card.itx !== card.x && (
-              <button className="linky" onClick={() => setShowEnglish((v) => !v)}>
-                {showEnglish ? 'Mostra il testo italiano' : 'Mostra il testo originale in inglese'}
-              </button>
-            )}
 
             {card.g === 1 && (
               <p className="csnote">Nella lista Game Changer di Wizards: alza il bracket del mazzo.</p>
             )}
 
-            <div className="facetrow">
-              {colorsOf(card.i).map((c) => <ManaText key={c} text={`{${c}}`} />)}
-              {!colorsOf(card.i).length && <ManaText text="{C}" />}
-              {roles.map((r) => <span key={r} className="chip static">{r}</span>)}
-              {tribes.map((t) => <span key={t} className="chip static tribe">{t}</span>)}
-            </div>
+            {(roles.length > 0 || tribes.length > 0) && <>
+              <h4 className="cs-h">Ruoli nel motore</h4>
+              <div className="facetrow">
+                {roles.map((r) => <span key={r} className="chip static role">{r}</span>)}
+                {tribes.map((t) => <span key={t} className="chip static tribe">{t}</span>)}
+              </div>
+            </>}
 
-            <p className="csline muted">
-              {legal.length ? `Legale in ${legal.join(', ')}` : 'Non legale nei formati seguiti'}
-              {card.e != null && ` · #${card.e.toLocaleString('it')} su EDHREC`}
-            </p>
+            <h4 className="cs-h">Legalità</h4>
+            <ul className="legality" aria-label="Legalità nei formati">
+              {FORMATS.map(f => <li key={f} className={isLegal(card, f) ? 'ok' : 'no'}>
+                <span aria-hidden="true">{isLegal(card, f) ? '✓' : '✕'}</span>
+                <span className="fmt">{f}</span>
+                <span className="state">{isLegal(card, f) ? 'legale' : 'non legale'}</span>
+              </li>)}
+            </ul>
+            {card.e != null && <p className="csline muted">#{card.e.toLocaleString('it')} su EDHREC · identità <span className="ids">{colorsOf(card.i).map((c) => <ManaText key={c} text={`{${c}}`} />)}{!colorsOf(card.i).length && <ManaText text="{C}" />}</span></p>}
 
-            <section className="card-connections" aria-label="Collezione e mazzi">
-              <h4>La tua collezione</h4>
-              {ownedError ? <p role="alert">Quantità non disponibile.</p> : <p>
-                {owned === null ? 'Carico la quantità…' : `Possiedi ${owned.toLocaleString('it')} copie`}
-                {` · ${profiles.find(profile => profile.id === active)?.name ?? 'Collezione selezionata'}`}
-                {required !== undefined && <><br />Richieste nel mazzo aperto: {required}
-                  {owned !== null && required > owned && <strong className="err"> · Mancano {required - owned}</strong>}</>}
-              </p>}
-              {!inCollection && <button className="chip" onClick={() => openCollection(card)}>Vedi nella collezione</button>}
+            <CardPrices key={card.o} oracle={card.o} owned={owned ?? 0} foil={foil} />
+
+            <section className="card-connections" aria-label="Mazzi">
               <h4>{loading ? 'Carico i mazzi…' : `Presente in ${usage.length} ${usage.length === 1 ? 'mazzo' : 'mazzi'}`}</h4>
               {error ? <p className="err" role="alert">Impossibile leggere i mazzi. Riapri la scheda per riprovare.</p> : <>
                 {!loading && !usage.length && <p>Nessun mazzo salvato contiene questa carta.</p>}
@@ -163,7 +223,6 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
               </>}
               <small>Mazzi condivisi tra tutte le persone. La presenza nelle liste non riserva le copie della collezione.</small>
             </section>
-            <CardPrices key={card.o} oracle={card.o} />
           </div>
         </div>
       </div>

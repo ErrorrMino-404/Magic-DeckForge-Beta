@@ -4,7 +4,7 @@ import BackupControls from '../CollectionImport';
 import { cardById, db } from '../db';
 
 import { COLORS, FORMATS, colorsOf, imageUrl, isLegal, type Card, type Owned, type FormatName } from '../types';
-import { TYPE_LABEL, countByType, countByTribe, primaryType, tribesOf, type CardType } from '../card-facets';
+import { countByType, countByTribe, primaryType, tribesOf, type CardType } from '../card-facets';
 import { liveQuery } from 'dexie';
 import { useNavigation } from '../navigation';
 import { useSavedDecks } from '../use-saved-decks';
@@ -14,6 +14,21 @@ import ManaText from '../ManaText';
 import { COLOR_LABELS, collectionExpansions, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
 
 interface Row { card?: Card; owned: Owned }
+
+/**
+ * Come si guarda la collezione. La griglia e' il default perche' una carta si
+ * riconosce dall'illustrazione prima che dal nome; la lista resta per chi
+ * aggiorna le quantita' in serie.
+ */
+type CollectionLayout = 'grid' | 'large' | 'list';
+const LAYOUT_KEY = 'collection-layout-v1';
+function readLayout(): CollectionLayout {
+  try {
+    const saved = localStorage.getItem(LAYOUT_KEY);
+    if (saved === 'grid' || saved === 'large' || saved === 'list') return saved;
+  } catch { /* storage non disponibile: si usa il default */ }
+  return 'grid';
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Operazione non riuscita.';
@@ -43,6 +58,11 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
   const [tribeFilter, setTribeFilter] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<CollectionLayout>(readLayout);
+  const chooseView = (next: CollectionLayout) => {
+    setView(next);
+    try { localStorage.setItem(LAYOUT_KEY, next); } catch { /* Solo una preferenza: senza storage resta per la sessione. */ }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -149,9 +169,9 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
 
   const activeFilters = [
     ...(expansionFilter !== null ? [{ key: 'expansion', label: expansions.find(s => s.key === expansionFilter)?.label || expansionFilter.toUpperCase() || 'Espansione non disponibile', clear: () => setExpansionFilter(null) }] : []),
-    ...(typeFilter ? [{ key: 'type', label: TYPE_LABEL[typeFilter], clear: () => setTypeFilter(null) }] : []),
     ...(tribeFilter ? [{ key: 'tribe', label: tribeFilter, clear: () => setTribeFilter(null) }] : []),
-    ...colorFilters.map(c => ({ key: c, label: COLOR_LABELS[c], clear: () => toggleColor(c) })),
+    // I colori hanno i loro interruttori sempre visibili: ripeterli qui come
+    // chip sarebbe la stessa informazione due volte.
     ...(manaFilter !== null ? [{ key: 'mana', label: `Mana ${manaFilter}`, clear: () => setManaFilter(null) }] : []),
     ...(formatFilter ? [{ key: 'format', label: formatFilter, clear: () => setFormatFilter(null) }] : []),
   ];
@@ -221,16 +241,62 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
           </details>
 
           {!focusedCard && <>
+          <label className="coll-search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+            <input
+              value={q}
+              placeholder="Cerca per nome, italiano o inglese…" type="search"
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Filtra la collezione"
+            />
+          </label>
+
+          {/* I colori sono il filtro che si usa di piu': stanno fuori dal
+              pannello, a un tocco. Il pannello resta per tutto il resto. */}
+          <div className="color-toggles" role="group" aria-label="Filtra per colore">
+            {[...COLORS, 'C'].map(color => <button key={color} type="button"
+              className={'color-toggle' + (colorFilters.includes(color) ? ' on' : '') + (colorFilters.length && !colorFilters.includes(color) ? ' dim' : '')}
+              aria-pressed={colorFilters.includes(color)} aria-label={`Colore: ${COLOR_LABELS[color]}`}
+              onClick={() => toggleColor(color)}>
+              <ManaText text={`{${color}}`} />
+            </button>)}
+          </div>
+
+          <div className="type-scroller" role="group" aria-label="Filtra per tipo">
+            <button type="button" className={'chip' + (typeFilter === null ? ' on' : '')} aria-pressed={typeFilter === null}
+              onClick={() => setTypeFilter(null)}>Tutte</button>
+            {facets.types.map((t) => (
+              <button key={t.key} type="button"
+                className={'chip' + (typeFilter === t.key ? ' on' : '')}
+                aria-pressed={typeFilter === t.key}
+                onClick={() => setTypeFilter(typeFilter === t.key ? null : t.key as CardType)}>
+                {t.label} <b>{t.count.toLocaleString('it')}</b>
+              </button>
+            ))}
+          </div>
+
           <div className="filter-toolbar">
             <button className="chip" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
-              Filtri{activeFilters.length ? ` (${activeFilters.length})` : ''}
+              Altri filtri{activeFilters.length ? ` (${activeFilters.length})` : ''}
             </button>
             <span role="status">{shown.length.toLocaleString('it')} carte</span>
-            {activeFilters.length > 0 && <button className="chip clear" onClick={resetFilters}>Azzera filtri</button>}
+            <div className="view-switch" role="group" aria-label="Vista della collezione">
+              <button type="button" aria-pressed={view === 'grid'} aria-label="Griglia fitta" onClick={() => chooseView('grid')}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="3" width="5" height="7" rx="1" /><rect x="9.5" y="3" width="5" height="7" rx="1" /><rect x="16" y="3" width="5" height="7" rx="1" /><rect x="3" y="14" width="5" height="7" rx="1" /><rect x="9.5" y="14" width="5" height="7" rx="1" /><rect x="16" y="14" width="5" height="7" rx="1" /></svg>
+              </button>
+              <button type="button" aria-pressed={view === 'large'} aria-label="Carte grandi" onClick={() => chooseView('large')}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="3" width="8" height="18" rx="1.5" /><rect x="13" y="3" width="8" height="18" rx="1.5" /></svg>
+              </button>
+              <button type="button" aria-pressed={view === 'list'} aria-label="Lista con quantità" onClick={() => chooseView('list')}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="4" width="4" height="5" rx="1" /><rect x="3" y="15" width="4" height="5" rx="1" /><path d="M10 6h11" /><path d="M10 17h11" /></svg>
+              </button>
+            </div>
           </div>
-          {activeFilters.length > 0 && <div className="active-filters" aria-label="Filtri attivi">
+
+          {(activeFilters.length > 0 || colorFilters.length > 0 || typeFilter !== null) && <div className="active-filters" aria-label="Filtri attivi">
             {activeFilters.map(filter => <button key={filter.key} className="chip on" onClick={filter.clear}
               aria-label={`Rimuovi filtro ${filter.label}`}>{filter.label} <span aria-hidden="true">×</span></button>)}
+            <button className="chip clear" onClick={resetFilters}>Azzera filtri</button>
           </div>}
           {filtersOpen && <FilterPanel count={shown.length} onClose={() => setFiltersOpen(false)}>
           <div className="facets">
@@ -241,15 +307,6 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
               {expansions.map(set => <option key={set.key} value={set.key}>{set.label} · {set.count.toLocaleString('it')} copie</option>)}
             </select>
             <small>Edizione della carta nel catalogo. Le quantità possedute non distinguono le ristampe.</small>
-            <div className="facetlabel">Colore</div>
-            <small>Include almeno uno dei colori scelti, anche nelle carte multicolore.</small>
-            <div className="facetrow" role="group" aria-label="Filtra per colore">
-              {[...COLORS, 'C'].map(color => <button key={color}
-                className={'chip' + (colorFilters.includes(color) ? ' on' : '')}
-                aria-pressed={colorFilters.includes(color)} onClick={() => toggleColor(color)}>
-                <ManaText text={`{${color}}`} /> {COLOR_LABELS[color]}
-              </button>)}
-            </div>
             <div className="facetlabel">Valore di mana</div>
             <div className="facetrow" role="group" aria-label="Filtra per valore di mana">
               {['0', '1', '2', '3', '4', '5', '6', '7+'].map(mana => <button key={mana}
@@ -264,18 +321,6 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
                 className={'chip' + (formatFilter === format ? ' on' : '')} aria-pressed={formatFilter === format}
                 onClick={() => setFormatFilter(formatFilter === format ? null : format)}>{format}</button>)}
             </div>
-            <div className="facetlabel">Tipo di carta</div>
-            <div className="facetrow" role="group" aria-label="Filtra per tipo">
-              {facets.types.map((t) => (
-                <button key={t.key}
-                  className={'chip' + (typeFilter === t.key ? ' on' : '')}
-                  aria-pressed={typeFilter === t.key}
-                  onClick={() => setTypeFilter(typeFilter === t.key ? null : t.key as CardType)}>
-                  {t.label} <b>{t.count.toLocaleString('it')}</b>
-                </button>
-              ))}
-            </div>
-
             {facets.tribes.length > 0 && (
               <>
                 <div className="facetlabel">Tribu</div>
@@ -300,19 +345,25 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
           </div>
 
           </FilterPanel>}
-
-          <input
-            className="filter"
-            value={q}
-            placeholder="Cerca nella collezione…" type="search"
-            onChange={(e) => setQ(e.target.value)}
-            aria-label="Filtra la collezione"
-          />
           </>}
 
-
-
           {shown.length === 0 && <p className="empty">{focusedCard ? 'Non possiedi questa carta nella collezione selezionata.' : 'Nessuna carta corrisponde alla ricerca. Modifica o azzera i filtri.'}</p>}
+          {view !== 'list' && !focusedCard ? <ul className={`card-grid ${view === 'large' ? 'cols-2' : 'cols-3'}`}>
+            {shown.map(({ card, owned }) => {
+              const usage = usageCounts.get(card.o) ?? 0;
+              const name = card.it || card.n;
+              return <li key={owned.o}>
+                <button className="tile-art" onClick={() => openCard(card)}
+                  aria-label={`${name}: ${owned.qty} ${owned.qty === 1 ? 'copia' : 'copie'}${owned.foil ? `, ${owned.foil} foil` : ''}${usage ? `, in ${usage} ${usage === 1 ? 'mazzo' : 'mazzi'}` : ''}`}>
+                  <img src={imageUrl(card, 'normal')} alt="" loading="lazy" width="244" height="340" />
+                  {owned.qty > 1 && <span className="tile-qty" aria-hidden="true">×{owned.qty}</span>}
+                  {owned.foil > 0 && <span className="tile-flag foil" aria-hidden="true">foil</span>}
+                  {usage > 0 && <span className="tile-flag in-deck" aria-hidden="true"><i />{usage === 1 ? 'in mazzo' : `in ${usage} mazzi`}</span>}
+                </button>
+                <span className="tile-name" aria-hidden="true">{name}</span>
+              </li>;
+            })}
+          </ul> :
           <ul className="cards">
             {shown.map(({ card, owned }) => (
               <li key={owned.o}>
@@ -339,7 +390,7 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
                 </div>
               </li>
             ))}
-          </ul>
+          </ul>}
         </>
       )}
       {lastRemoved && <div className="undo-removal">

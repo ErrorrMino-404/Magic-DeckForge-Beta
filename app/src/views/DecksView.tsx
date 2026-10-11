@@ -47,6 +47,8 @@ function bracketLimits(b: Bracket): string {
 const PAGE = 12;
 /** Quelli non ancora costruibili sono una lista di servizio: blocco piu' corto. */
 const SHORT_PAGE = 6;
+/** Quanti comandanti in testa alla classifica come carte grandi da sfogliare. */
+const CAROUSEL = 8;
 /** Quante tipologie mostrare prima di chiedere «mostrale tutte». */
 const ARCH_CHIPS = 6;
 
@@ -517,6 +519,14 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
    * numerose, il resto a richiesta.
    */
   const [allArchetypes, setAllArchetypes] = useState(false);
+  /**
+   * La creazione guidata: prima il comandante, poi il bracket. Null e' la
+   * schermata dei mazzi salvati. Lo stato resta mentre si guarda il mazzo
+   * costruito, cosi' «indietro» riporta al bracket per riprovare.
+   */
+  const [wizard, setWizard] = useState<null | 'commander' | 'bracket'>(null);
+  const [startMode, setStartMode] = useState<'commander' | 'card'>('commander');
+  const [picked, setPicked] = useState<{ option: CommanderOption; from: Card | null } | null>(null);
 
   // L'indice dei tag e' costoso da costruire e non cambia mai: una volta sola.
   const tagIndex = useMemo(() => new TagIndex(TAGS, CARD_TAGS), []);
@@ -703,6 +713,263 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   const short = allShort.slice(0, shownShort);
   const best = allOptions[0]?.score;
 
+  const pick = (option: CommanderOption, from: Card | null = null) => {
+    setPicked({ option, from });
+    setBuildError(null);
+  };
+  const isPicked = (option: CommanderOption) => picked?.option.commander.o === option.commander.o;
+  const pickedName = picked ? picked.option.commander.it || picked.option.commander.n : null;
+
+  // Passo 2: il bracket, poi si costruisce. Il comandante e' gia' scelto.
+  if (wizard === 'bracket' && picked) {
+    const c = picked.option.commander;
+    return (
+      <div className="decks wizard">
+        <WizardHeader step={2} onBack={() => setWizard('commander')} />
+        <button type="button" className="picked-summary" onClick={() => setWizard('commander')} aria-label={`Comandante scelto: ${pickedName}. Cambia`}>
+          <img src={imageUrl(c)} alt="" loading="lazy" />
+          <span className="meta">
+            <span className="nm">{pickedName}</span>
+            <span className="tl"><Pips mask={c.i} /> {picked.option.poolSize} carte tue · punteggio {Math.round(picked.option.score * 100)}</span>
+            {picked.from && <span className="tl seedline">fissata nel mazzo: {picked.from.it || picked.from.n}</span>}
+          </span>
+          <span className="change">Cambia</span>
+        </button>
+
+        <div className="wizard-intro">
+          <h3>Quanto deve tirare?</h3>
+          <p className="hint">Il motore applica i limiti al pool prima di scegliere: una carta non ammessa non entra nemmeno per caso.</p>
+        </div>
+        <div className="bracket-cards" role="radiogroup" aria-label="Bracket del mazzo">
+          {BRACKETS.map((b) => {
+            const rule = BRACKET_RULES[b];
+            const on = b === bracket;
+            const cap = (n: number) => n === Infinity ? 'libero' : String(n);
+            return <button key={b} type="button" role="radio" aria-checked={on}
+              className={`bracket-card${on ? ' on' : ''}`} onClick={() => setBracket(b)}>
+              <span className="row">
+                <span className="num">{b}</span>
+                <span className="txt"><b>{rule.name}</b><small>{rule.blurb}</small></span>
+              </span>
+              {on && <span className="limits" aria-label={bracketLimits(b)}>
+                {([['Game Changer', rule.gameChangers], ['Terre rase', rule.massLandDenial], ['Turni extra', rule.extraTurns], ['Ricerca carte', rule.tutors]] as const).map(([label, n]) =>
+                  <span key={label} className={n === Infinity ? 'free' : undefined}><b>{cap(n)}</b><small>{label}</small></span>)}
+              </span>}
+            </button>;
+          })}
+        </div>
+        <p className="hint">Le {COMBO_CAVEAT}.</p>
+        <p className="notice">Le terre base mancanti si considerano disponibili anche se non le hai scansionate.</p>
+        {!picked.option.buildable && <p className="hint">Con questa collezione il mazzo non arriva a 100 carte: uscirà incompleto e lo dichiarerà nelle note.</p>}
+        {!aiOn && <p className="hint">Con una chiave Gemini in Impostazioni puoi far scegliere a un modello il nucleo sinergico del mazzo.</p>}
+        {buildError && <p role="alert" className="err">{buildError}</p>}
+        <div className="wizard-bar">
+          <button className="cta" disabled={building || asking !== null} onClick={() => build(picked.option, picked.from)}>
+            {building ? 'Costruisco…' : `Costruisci 100 carte · bracket ${bracket}`}
+          </button>
+          {aiOn && <button className="cta ai" disabled={building || asking !== null} onClick={() => buildWithAi(picked.option, picked.from)}>
+            {asking ? 'Chiedo all AI…' : 'Con l AI'}
+          </button>}
+        </div>
+      </div>
+    );
+  }
+
+  // Passo 1: il comandante, dalla classifica o partendo da una carta.
+  if (wizard) return (
+    <div className="decks wizard">
+      <WizardHeader step={1} onBack={() => setWizard(null)} />
+      <div className="seg wide" role="group" aria-label="Come vuoi partire">
+        <button type="button" aria-pressed={startMode === 'commander'} onClick={() => setStartMode('commander')}>Da un comandante</button>
+        <button type="button" aria-pressed={startMode === 'card'} onClick={() => setStartMode('card')}>Da una carta</button>
+      </div>
+
+      {startMode === 'commander' && <>
+        {availableArchetypes.length > 1 && (
+          <>
+            <div className="sechead">
+              <span>Tipologia di mazzo</span>
+              <em>{archetype ? ARCHETYPE_BY_KEY.get(archetype)?.label : 'tutte'}</em>
+            </div>
+            <div className="brackets archrow" role="radiogroup" aria-label="Tipologia di mazzo">
+              <button type="button" role="radio" aria-checked={archetype === null}
+                className={`chip${archetype === null ? ' on' : ''}`}
+                onClick={() => { setArchetype(null); setShown(PAGE); setShownShort(SHORT_PAGE); }}>
+                Tutte
+              </button>
+              {/* La scelta corrente resta sempre visibile anche quando cade
+                  fuori dal taglio: sparirebbe proprio il chip attivo. */}
+              {availableArchetypes
+                .filter((a, i) => allArchetypes || i < ARCH_CHIPS || a.key === archetype)
+                .map((a) => (
+                  <button key={a.key} type="button" role="radio" aria-checked={a.key === archetype}
+                    className={`chip${a.key === archetype ? ' on' : ''}`} title={a.blurb}
+                    onClick={() => {
+                      // Cambiando filtro si riparte dal primo blocco: restare a
+                      // "48 mostrati" su una lista che ora ne ha 9 confonderebbe.
+                      setArchetype(a.key === archetype ? null : a.key);
+                      setShown(PAGE); setShownShort(SHORT_PAGE);
+                    }}>
+                    {a.label} <b>{a.count}</b>
+                  </button>
+                ))}
+              {availableArchetypes.length > ARCH_CHIPS && (
+                <button type="button" className="chip ghosty"
+                  aria-expanded={allArchetypes}
+                  onClick={() => setAllArchetypes((v) => !v)}>
+                  {allArchetypes
+                    ? 'mostra meno'
+                    : `+${availableArchetypes.length - ARCH_CHIPS} altre`}
+                </button>
+              )}
+            </div>
+            {archetype && <p className="hint">{ARCHETYPE_BY_KEY.get(archetype)?.blurb} I comandanti sono ordinati da chi lo fa meglio.</p>}
+          </>
+        )}
+
+        {!allOptions.length && (
+          <p className="hint">Nessuna creatura leggendaria nella collezione: senza comandante non si costruisce.</p>
+        )}
+
+        {ready.length > 0 && <>
+          <div className="sechead"><span>Pronti con terre base</span><em>{allReady.length} · per compatibilità</em></div>
+          {/* I primi in classifica come carte grandi: il comandante si riconosce
+              dall'illustrazione. Il dettaglio del punteggio sta sotto, per quello scelto. */}
+          <div className="cmd-carousel" role="radiogroup" aria-label="Comandanti consigliati">
+            {ready.slice(0, CAROUSEL).map((o) => (
+              <button key={o.commander.o} type="button" role="radio" aria-checked={isPicked(o)}
+                className={'cmd-pick' + (isPicked(o) ? ' on' : '')} onClick={() => pick(o)}>
+                <span className="art"><img src={imageUrl(o.commander, 'normal')} alt="" loading="lazy" width="488" height="680" />
+                  {isPicked(o) && <span className="check" aria-hidden="true">✓</span>}</span>
+                <span className="nm">{o.commander.it || o.commander.n}</span>
+                <span className="ids"><Pips mask={o.commander.i} /></span>
+                <span className="sc"><b>{Math.round(o.score * 100)}</b> {scoreBand(o)}</span>
+                <span className="tl">{o.poolSize} carte nei suoi colori</span>
+              </button>
+            ))}
+          </div>
+          {picked && !picked.from && <CommanderCard option={picked.option} aiOn={false} best={best}
+            verdict={verdicts.get(picked.option.commander.o)} mode="detail" />}
+          {ready.length > CAROUSEL && <>
+            <div className="sechead"><span>Altri comandanti</span><em>{ready.length - CAROUSEL} di {allReady.length - CAROUSEL}</em></div>
+            {ready.slice(CAROUSEL).map((o) => (
+              <CommanderCard key={o.commander.o} option={o} aiOn={false} best={best}
+                verdict={verdicts.get(o.commander.o)} mode="pick" picked={isPicked(o)} onPick={() => pick(o)} />
+            ))}
+          </>}
+          <MoreButton left={allReady.length - ready.length} step={PAGE}
+            onMore={() => setShown((n) => n + PAGE)} />
+        </>}
+
+        {short.length > 0 && (
+          <>
+            <div className="sechead"><span>Servono altre carte</span><em>{short.length} di {allShort.length}</em></div>
+            {short.map((o) => (
+              <button key={o.commander.o} type="button" className={'thin' + (isPicked(o) ? ' on' : '')} aria-pressed={isPicked(o)} onClick={() => pick(o)}>
+                <img src={imageUrl(o.commander)} alt="" loading="lazy" />
+                <span className="meta">
+                  <span className="nm">{o.commander.it || o.commander.n}</span>{o.commander.it && <span className="alt-name">{o.commander.n}</span>}
+                  <span className="tl">{o.reasons.find((r) => r.startsWith('servono')) ?? `${o.poolSize} carte disponibili`}</span>
+                </span>
+                <Pips mask={o.commander.i} />
+              </button>
+            ))}
+            <MoreButton left={allShort.length - short.length} step={SHORT_PAGE}
+              onMore={() => setShownShort((n) => n + SHORT_PAGE)} />
+            <p className="hint">Si possono scegliere lo stesso: il mazzo resterà incompleto e lo dirà.</p>
+          </>
+        )}
+        <p className="hint">Il punteggio stima la compatibilità con la tua collezione, non la forza competitiva del mazzo.</p>
+        <ScoreLegend />
+      </>}
+
+      {startMode === 'card' && <>
+        <div className="cmdsearch">
+          <label htmlFor="cmdq">Parti da una carta</label>
+          <input id="cmdq" type="search" value={query} spellCheck={false}
+            placeholder="comandante, combo, qualsiasi carta tua"
+            onChange={(e) => { setQuery(e.target.value); setSeed(null) }} />
+        </div>
+        {!query.trim() && !seed && <p className="hint">Una combo, una bomba, qualsiasi carta: la carta scelta viene fissata nel mazzo e il motore costruisce il resto attorno.</p>}
+
+        {/* Ricerca su tutta la collezione: il comandante e' solo un caso
+            particolare di carta da cui partire. */}
+        {query.trim() && !seed && (
+          <>
+            <div className="sechead">
+              <span>Risultati</span>
+              <em>{cardMatches.length ? `${cardMatches.length} cart${cardMatches.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
+            </div>
+            {!cardMatches.length && (
+              <p className="hint">
+                Nessuna carta con questo nome nella collezione. Qui si cerca solo fra le
+                carte che possiedi: scansionala e torna.
+              </p>
+            )}
+            <ul className="cardhits">
+              {cardMatches.map((c) => (
+                <li key={c.o}>
+                  <button onClick={() => setSeed(c)}>
+                    <img src={imageUrl(c)} alt="" loading="lazy" />
+                    <span className="meta">
+                      <span className="nm">{c.it || c.n}</span>
+                      <span className="tl">{c.t}{isCommander(c) ? ' · puo comandare' : ''}</span>
+                    </span>
+                    <Pips mask={c.i} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        {seed && (
+          <>
+            <div className="seedhead">
+              <img src={imageUrl(seed)} alt="" loading="lazy" />
+              <div className="meta">
+                <span className="nm">{seed.it || seed.n}</span>
+                <span className="tl">Fissata nel mazzo: il motore costruisce il resto attorno.</span>
+              </div>
+              <button className="clear" aria-label="cambia carta" onClick={() => setSeed(null)}>×</button>
+            </div>
+
+            {seedAsCommander && (
+              <>
+                <div className="sechead"><span>Come comandante</span></div>
+                <CommanderCard option={seedAsCommander} aiOn={false} top best={best}
+                  verdict={verdicts.get(seedAsCommander.commander.o)}
+                  mode="pick" picked={isPicked(seedAsCommander) && !picked?.from} onPick={() => pick(seedAsCommander)} />
+              </>
+            )}
+
+            <div className="sechead">
+              <span>{seedAsCommander ? 'Oppure in un mazzo di' : 'Chi la comanda meglio'}</span>
+              <em>{starts.length ? `${starts.length} propost${starts.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
+            </div>
+            {!starts.length && (
+              <p className="hint">
+                Nessun comandante della collezione puo giocarla: servirebbe qualcuno la cui
+                identita di colore contenga la sua.
+              </p>
+            )}
+            {starts.map(({ option, fit }, i) => (
+              <CommanderCard key={option.commander.o} option={option} aiOn={false} best={best}
+                verdict={verdicts.get(option.commander.o)}
+                top={i === 0 && !seedAsCommander} fit={fit} seedName={seed.it || seed.n}
+                mode="pick" picked={isPicked(option) && picked?.from?.o === seed.o} onPick={() => pick(option, seed)} />
+            ))}
+          </>
+        )}
+      </>}
+
+      <div className="wizard-bar">
+        <span className="who"><small>Comandante</small><b>{pickedName ?? 'nessuno scelto'}</b></span>
+        <button className="cta" disabled={!picked} onClick={() => setWizard('bracket')}>Avanti</button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="decks">
       <div className="dhead">
@@ -710,77 +977,22 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
         <span>{owned.reduce((a, o) => a + o.qty, 0).toLocaleString('it')} carte in collezione</span>
       </div>
 
-      <button className="cta create-deck" onClick={() => setCreating(true)}>+ Crea mazzo</button>
-      <div className="pills">
+      <div className="deck-start">
+        {allOptions.length > 0 && <button className="cta create-deck" onClick={() => { setWizard('commander'); setBuildError(null); }}>
+          <span>Nuovo mazzo dalla collezione</span>
+          <small>Scegli comandante e bracket, il motore costruisce 100 carte</small>
+        </button>}
+        <button className="cta ghost" onClick={() => setCreating(true)}>Crea a mano dal catalogo</button>
+      </div>
+      {!allOptions.length && (
+        <p className="hint">Nessuna creatura leggendaria nella collezione: per le proposte serve un comandante. Puoi comunque creare un mazzo a mano.</p>
+      )}
+      <div className="pills" aria-label="Formati">
         <span className="on">Commander</span>
         <span className="off" title="il motore per i 60 carte non c-e ancora">Modern</span>
         <span className="off" title="il motore per i 60 carte non c-e ancora">Legacy</span>
       </div>
 
-      <div className="sechead"><span>Bracket</span><em>{BRACKET_RULES[bracket].name}</em></div>
-      <div className="brackets" role="radiogroup" aria-label="Bracket del mazzo">
-        {BRACKETS.map((b) => (
-          <button key={b} type="button" role="radio" aria-checked={b === bracket}
-            className={`chip${b === bracket ? ' on' : ''}`}
-            title={BRACKET_RULES[b].blurb} onClick={() => setBracket(b)}>
-            {b} · {BRACKET_RULES[b].name}
-          </button>
-        ))}
-      </div>
-      <p className="hint">{BRACKET_RULES[bracket].blurb} {bracketLimits(bracket)}</p>
-
-      <p className="notice">Le proposte includono terre base da aggiungere: le consideriamo disponibili anche se non le hai scansionate.</p>
-      <p className="hint">Il punteggio stima la compatibilità con la tua collezione, non la forza competitiva del mazzo.</p>
-      <ScoreLegend />
-
-      {availableArchetypes.length > 1 && (
-        <>
-          <div className="sechead">
-            <span>Tipologia di mazzo</span>
-            <em>{archetype ? ARCHETYPE_BY_KEY.get(archetype)?.label : 'tutte'}</em>
-          </div>
-          <div className="brackets archrow" role="radiogroup" aria-label="Tipologia di mazzo">
-            <button type="button" role="radio" aria-checked={archetype === null}
-              className={`chip${archetype === null ? ' on' : ''}`}
-              onClick={() => { setArchetype(null); setShown(PAGE); setShownShort(SHORT_PAGE); }}>
-              Tutte
-            </button>
-            {/* La scelta corrente resta sempre visibile anche quando cade
-                fuori dal taglio: sparirebbe proprio il chip attivo. */}
-            {availableArchetypes
-              .filter((a, i) => allArchetypes || i < ARCH_CHIPS || a.key === archetype)
-              .map((a) => (
-                <button key={a.key} type="button" role="radio" aria-checked={a.key === archetype}
-                  className={`chip${a.key === archetype ? ' on' : ''}`} title={a.blurb}
-                  onClick={() => {
-                    // Cambiando filtro si riparte dal primo blocco: restare a
-                    // "48 mostrati" su una lista che ora ne ha 9 confonderebbe.
-                    setArchetype(a.key === archetype ? null : a.key);
-                    setShown(PAGE); setShownShort(SHORT_PAGE);
-                  }}>
-                  {a.label} <b>{a.count}</b>
-                </button>
-              ))}
-            {availableArchetypes.length > ARCH_CHIPS && (
-              <button type="button" className="chip ghosty"
-                aria-expanded={allArchetypes}
-                onClick={() => setAllArchetypes((v) => !v)}>
-                {allArchetypes
-                  ? 'mostra meno'
-                  : `+${availableArchetypes.length - ARCH_CHIPS} altre`}
-              </button>
-            )}
-          </div>
-          <p className="hint">
-            {archetype
-              ? `${ARCHETYPE_BY_KEY.get(archetype)?.blurb} I comandanti sono ordinati da chi lo fa meglio.`
-              : 'Come vince il mazzo, non quanto è forte. Tocca una tipologia per vedere solo i comandanti che la reggono.'}
-          </p>
-        </>
-      )}
-      {!aiOn && (
-        <p className="hint">Con una chiave Gemini in Impostazioni puoi far scegliere a un modello il nucleo sinergico del mazzo.</p>
-      )}
       {editing && <ActionDialog
         title={editing.action === 'rename' ? 'Rinomina mazzo' : 'Elimina mazzo'}
         initialName={editing.action === 'rename' ? editing.deck.name : undefined}
@@ -791,16 +1003,17 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
           if (editing.action === 'rename') await renameDeck(editing.deck.id, name);
           else await deleteDeck(editing.deck.id);
         }} />}
-      {savedDecks.length > 0 && (
+      {savedDecks.length > 0 ? (
         <>
           <div className="sechead"><span>Mazzi condivisi</span><em>{savedDecks.length}</em></div>
           <p className="hint">Visibili a tutte le persone. Le proposte usano la collezione selezionata.</p>
+          <div className="saved-grid">
           {savedDecks.map((sd) => {
             const cmd = cardById(sd.commander);
             return (
               <div key={sd.id} className="saved">
                 <button className="open" onClick={() => openDeck(sd)}>
-                  {cmd && <img src={imageUrl(cmd)} alt="" loading="lazy" />}
+                  {cmd && <img src={imageUrl(cmd, 'art_crop')} alt="" loading="lazy" />}
                   <span className="meta">
                     <span className="nm">{sd.name}</span>
                     <span className="tl">{cmd?.it || cmd?.n || 'comandante sconosciuto'} · {sd.spells.length + sd.lands.length + sd.basics.reduce((a, b) => a + b.count, 0) + 1} carte{sd.bracket ? ` · bracket ${sd.bracket}` : ''}</span>
@@ -816,135 +1029,28 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
               </div>
             );
           })}
-        </>
-      )}
-
-      {!allOptions.length && (
-        <p className="hint">Nessuna creatura leggendaria nella collezione: senza comandante non si costruisce.</p>
-      )}
-
-      {buildError && <p role="alert" className="err">{buildError}</p>}
-
-      {allOptions.length > 1 && (
-        <div className="cmdsearch">
-          <label htmlFor="cmdq">Parti da una carta</label>
-          <input id="cmdq" type="search" value={query} spellCheck={false}
-            placeholder="comandante, combo, qualsiasi carta tua"
-            onChange={(e) => { setQuery(e.target.value); setSeed(null) }} />
-        </div>
-      )}
-
-      {/* Ricerca su tutta la collezione: il comandante e' solo un caso
-          particolare di carta da cui partire. */}
-      {query.trim() && !seed && (
-        <>
-          <div className="sechead">
-            <span>Risultati</span>
-            <em>{cardMatches.length ? `${cardMatches.length} cart${cardMatches.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
           </div>
-          {!cardMatches.length && (
-            <p className="hint">
-              Nessuna carta con questo nome nella collezione. Qui si cerca solo fra le
-              carte che possiedi: scansionala e torna.
-            </p>
-          )}
-          <ul className="cardhits">
-            {cardMatches.map((c) => (
-              <li key={c.o}>
-                <button onClick={() => setSeed(c)}>
-                  <img src={imageUrl(c)} alt="" loading="lazy" />
-                  <span className="meta">
-                    <span className="nm">{c.it || c.n}</span>
-                    <span className="tl">{c.t}{isCommander(c) ? ' · puo comandare' : ''}</span>
-                  </span>
-                  <Pips mask={c.i} />
-                </button>
-              </li>
-            ))}
-          </ul>
         </>
-      )}
-
-      {seed && (
-        <>
-          <div className="seedhead">
-            <img src={imageUrl(seed)} alt="" loading="lazy" />
-            <div className="meta">
-              <span className="nm">{seed.it || seed.n}</span>
-              <span className="tl">{seed.t}</span>
-            </div>
-            <button className="clear" aria-label="cambia carta" onClick={() => setSeed(null)}>×</button>
-          </div>
-
-          {seedAsCommander && (
-            <>
-              <div className="sechead"><span>Come comandante</span></div>
-              <CommanderCard option={seedAsCommander} aiOn={aiOn} top best={best}
-                verdict={verdicts.get(seedAsCommander.commander.o)}
-                busy={building || asking !== null} building={building}
-                askingThis={asking === seedAsCommander.commander.o}
-                onBuild={() => build(seedAsCommander)}
-                onBuildAi={() => buildWithAi(seedAsCommander)} />
-            </>
-          )}
-
-          <div className="sechead">
-            <span>{seedAsCommander ? 'Oppure in un mazzo di' : 'Comandanti che la sfruttano'}</span>
-            <em>{starts.length ? `${starts.length} propost${starts.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
-          </div>
-          {!starts.length && (
-            <p className="hint">
-              Nessun comandante della collezione puo giocarla: servirebbe qualcuno la cui
-              identita di colore contenga la sua.
-            </p>
-          )}
-          {starts.map(({ option, fit }, i) => (
-            <CommanderCard key={option.commander.o} option={option} aiOn={aiOn} best={best}
-              verdict={verdicts.get(option.commander.o)}
-              top={i === 0 && !seedAsCommander} fit={fit} seedName={seed.it || seed.n}
-              busy={building || asking !== null} building={building}
-              askingThis={asking === option.commander.o}
-              onBuild={() => build(option, seed)} onBuildAi={() => buildWithAi(option, seed)} />
-          ))}
-        </>
-      )}
-
-      {!query.trim() && !seed && ready.length > 0 && (
-        <>
-          <div className="sechead"><span>Pronti con terre base</span><em>{ready.length} di {allReady.length}</em></div>
-          {ready.map((o, i) => (
-            <CommanderCard key={o.commander.o} option={o} aiOn={aiOn} top={i === 0} best={best}
-              verdict={verdicts.get(o.commander.o)}
-              busy={building || asking !== null} building={building} askingThis={asking === o.commander.o}
-              onBuild={() => build(o)} onBuildAi={() => buildWithAi(o)} />
-          ))}
-          <MoreButton left={allReady.length - ready.length} step={PAGE}
-            onMore={() => setShown((n) => n + PAGE)} />
-        </>
-      )}
-
-      {!query.trim() && !seed && short.length > 0 && (
-        <>
-          <div className="sechead"><span>Servono altre carte</span><em>{short.length} di {allShort.length}</em></div>
-          {short.map((o) => (
-            <div key={o.commander.o} className="thin">
-              <img src={imageUrl(o.commander)} alt="" loading="lazy" />
-              <div className="meta">
-                <span className="nm">{o.commander.it || o.commander.n}</span>{o.commander.it && <span className="alt-name">{o.commander.n}</span>}
-                <span className="tl">{o.reasons.find((r) => r.startsWith('servono')) ?? `${o.poolSize} carte disponibili`}</span>
-              </div>
-              <Pips mask={o.commander.i} />
-            </div>
-          ))}
-          <MoreButton left={allShort.length - short.length} step={SHORT_PAGE}
-            onMore={() => setShownShort((n) => n + SHORT_PAGE)} />
-          <p className="hint">
-            Cercandoli per nome puoi costruire lo stesso: il mazzo restera incompleto e lo dira.
-          </p>
-        </>
-      )}
+      ) : <p className="hint">Nessun mazzo salvato. Quelli che salvi compaiono qui, condivisi fra tutte le persone.</p>}
     </div>
   );
+}
+
+/** Intestazione dei due passaggi di creazione, con l'avanzamento. */
+function WizardHeader({ step, onBack }: { step: 1 | 2; onBack: () => void }) {
+  const steps = ['Comandante', 'Bracket', 'Costruisci'];
+  return <div className="wizard-head">
+    <div className="wizard-title">
+      <button type="button" className="back" onClick={onBack} aria-label={step === 1 ? 'Torna ai mazzi' : 'Torna al comandante'}>←</button>
+      <h2>Nuovo mazzo Commander</h2>
+    </div>
+    <ol className="steps" aria-label="Passaggi">
+      {steps.map((label, i) => <li key={label} aria-current={i + 1 === step ? 'step' : undefined}
+        className={i + 1 < step ? 'done' : i + 1 === step ? 'now' : undefined}>
+        <i />{i + 1} · {label}{i + 1 < step && <span className="visually-hidden"> (fatto)</span>}
+      </li>)}
+    </ol>
+  </div>;
 }
 
 /**
@@ -953,7 +1059,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
  * stesse possibilita' di quelli proposti, altrimenti la ricerca sarebbe una
  * vetrina invece di una scelta.
  */
-function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy, building, askingThis, onBuild, onBuildAi }: {
+function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy = false, building = false, askingThis = false, onBuild, onBuildAi, mode = 'build', picked, onPick }: {
   option: CommanderOption;
   aiOn: boolean;
   /** Le tipologie di mazzo che questo comandante suggerisce. */
@@ -964,16 +1070,23 @@ function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy, 
   /** Quanto sfrutta la carta di partenza, quando si parte da una carta. */
   fit?: number;
   seedName?: string;
-  busy: boolean;
+  busy?: boolean;
   /** Costruzione locale in corso: e' l'unica che blocca il thread e va detta. */
-  building: boolean;
-  askingThis: boolean;
-  onBuild: () => void;
-  onBuildAi: () => void;
+  building?: boolean;
+  askingThis?: boolean;
+  onBuild?: () => void;
+  onBuildAi?: () => void;
+  /**
+   * 'build' costruisce subito; 'pick' sceglie il comandante nella creazione
+   * guidata; 'detail' mostra solo il perche' del punteggio, senza pulsanti.
+   */
+  mode?: 'build' | 'pick' | 'detail';
+  picked?: boolean;
+  onPick?: () => void;
 }) {
   const c = option.commander;
   return (
-    <div className={`cmdr${top ? ' top' : ''}`}>
+    <div className={`cmdr${top ? ' top' : ''}${picked ? ' picked' : ''}${mode === 'detail' ? ' detail' : ''}`}>
       <div className="row">
         <img src={imageUrl(c)} alt="" loading="lazy" />
         <div className="meta">
@@ -1008,7 +1121,7 @@ function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy, 
       {!option.buildable && (
         <p className="hint">Non arriva a 100 carte: il mazzo uscira incompleto e lo dichiarera nelle note.</p>
       )}
-      <div className="ctarow">
+      {mode === 'build' && <div className="ctarow">
         <button className={top ? 'cta' : 'cta ghost'} disabled={busy} onClick={onBuild}>
           {building ? 'Costruisco…' : top ? 'Costruisci il mazzo' : 'Costruisci'}
         </button>
@@ -1017,7 +1130,12 @@ function CommanderCard({ option, aiOn, top, best, verdict, fit, seedName, busy, 
             {askingThis ? 'Chiedo all AI…' : 'Costruisci con l AI'}
           </button>
         )}
-      </div>
+      </div>}
+      {mode === 'pick' && <div className="ctarow">
+        <button className={picked ? 'cta' : 'cta ghost'} aria-pressed={!!picked} onClick={onPick}>
+          {picked ? 'Scelto ✓' : 'Scegli questo comandante'}
+        </button>
+      </div>}
     </div>
   );
 }
@@ -1088,6 +1206,8 @@ interface DetailProps {
 
 function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedName, savedRecord, saveBlocked, manual, preserveOnBack, onDirtyChange, onSaved }: DetailProps) {
   const [list, setList] = useState(true);
+  /** Pile di carte (si vede l'illustrazione) o righe compatte con i comandi. */
+  const [layout, setLayout] = useState<'pile' | 'list'>('pile');
   const [groupBy, setGroupBy] = useState<'mana' | 'type'>('mana');
   const [catalogOpen, setCatalogOpen] = useState(!!manual);
   const [analysisOpen, setAnalysisOpen] = useState(false);
@@ -1191,23 +1311,36 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
           setIdentity(row); setName(row.name); setSavedSnapshot(deck); setSavedMsg('salvato');
           onSaved?.(row);
         }} />}
-      <div className="dtop">
+      <div className="deck-hero">
+        <img className="hero-art" src={imageUrl(deck.commander, 'art_crop')} alt="" />
         <button className="back" onClick={() => { if (preserveOnBack || !unsaved || window.confirm('Il mazzo contiene modifiche non salvate. Vuoi scartarle?')) onBack(); }} aria-label="indietro">←</button>
-        <div className="who">
-          <strong>{name}{identity ? ' · Mazzo condiviso' : ' · Bozza'}</strong>
-          {incomplete && <span className="tl">Lista incompleta: {total}/100</span>}
-          <span className="nm">{deck.commander.it || deck.commander.n}</span>{deck.commander.it && <span className="alt-name">{deck.commander.n}</span>}
-          <span className="tl">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : identity ? ' · Mazzo salvato' : ' · Costruzione manuale'}</span>
-          {seed && <span className="tl seedline">costruito attorno a {seed.it || seed.n}</span>}
+        <div className="dtop">
+          <button className="hero-card" onClick={() => setInspect(deck.commander)} aria-label={`Scheda di ${deck.commander.it || deck.commander.n}`}>
+            <img src={imageUrl(deck.commander, 'normal')} alt="" />
+          </button>
+          <div className="who">
+            <strong>{name}{identity ? ' · Mazzo condiviso' : ' · Bozza'}</strong>
+            <span className="nm">{deck.commander.it || deck.commander.n}</span>{deck.commander.it && <span className="alt-name">{deck.commander.n}</span>}
+            <span className="hero-tags"><Pips mask={deck.commander.i} />
+              <span className={'bracket-badge' + (deck.bracket.target !== undefined && deck.bracket.bracket > deck.bracket.target ? ' bad' : '')}>
+                Bracket {deck.bracket.bracket} · {BRACKET_RULES[deck.bracket.bracket].name}</span></span>
+          </div>
         </div>
-        <Pips mask={deck.commander.i} />
       </div>
+      <div className="tiles deck-tiles">
+        <div><b>{deck.spells.length}</b><span>magie</span></div>
+        <div><b>{landTotal}</b><span>terre</span></div>
+        <div><b>{deck.avgMv.toFixed(1)}</b><span>mana medio</span></div>
+        <div><b className={total === 100 ? 'ok' : 'bad'}>{total}</b><span>su 100</span></div>
+      </div>
+      <p className="tl deck-sub">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : identity ? ' · Mazzo salvato' : ' · Costruzione manuale'}
+        {seed && <span className="seedline"> · costruito attorno a {seed.it || seed.n}</span>}
+        {incomplete && <span className="bad"> · lista incompleta: {total}/100</span>}</p>
 
       <section className="manual-editor" aria-label="Editor del mazzo">
         <div className="editor-heading"><strong>{total}/100 carte</strong><span>{100 - total > 0 ? `${100 - total} slot liberi` : total === 100 ? 'Lista completa' : 'Troppe carte'}</span></div>
         <div className="dactions deck-actions">
           <button className="primary" onClick={() => { setCatalogOpen(value => !value); setList(true); }} aria-expanded={catalogOpen}>{catalogOpen ? 'Chiudi ricerca' : '+ Aggiungi carte'}</button>
-          <button onClick={() => { setSaveCopy(false); setSaveOpen(true); }} disabled={!unsaved || saveBlocked}>{!unsaved ? 'Salvato' : identity ? 'Salva modifiche' : 'Salva mazzo'}</button>
           {identity && <button disabled={saveBlocked} onClick={() => { setSaveCopy(true); setSaveOpen(true); }}>Salva copia</button>}
           <button onClick={copy}>Copia lista</button>
           {edited && unsaved && <button onClick={() => { setDeck(savedSnapshot ?? built); setPicking(null); setEditError(''); }}>Annulla modifiche</button>}
@@ -1218,12 +1351,30 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
         {editError && <p role="alert" className="err">{editError}</p>}
         {catalogOpen && <DeckCardSearch deck={deck} owned={owned} onChoose={chooseCard} onInspect={setInspect} />}
         <div className="list-toolbar">
-          <button className="chip" onClick={() => setList(value => !value)}>{list ? 'Nascondi le carte' : `Vedi la lista (${total}/100)`}</button>
+          <div className="seg" role="group" aria-label="Vista del mazzo">
+            <button type="button" aria-pressed={layout === 'pile'} onClick={() => setLayout('pile')}>Pile</button>
+            <button type="button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>Lista</button>
+          </div>
           <label>Raggruppa per <select value={groupBy} onChange={event => { setGroupBy(event.target.value as 'mana' | 'type'); setList(true); }}>
             <option value="mana">Valore di mana</option><option value="type">Magie e terre</option>
           </select></label>
         </div>
-        {list && <>
+        {list && layout === 'pile' && <>
+          {!deck.spells.length && <p className="hint">Nessuna magia. Usa “Aggiungi carte” per iniziare.</p>}
+          <p className="hint pile-hint">Tocca una carta per sostituirla, toglierla o leggerla.</p>
+          {(groupBy === 'mana' ? manaGroups(deck.spells) : [{ mana: -1, label: 'Magie', cards: deck.spells }]).map(group =>
+            <CardPile key={group.mana} label={group.label} cards={cardQuantities(group.cards)} onPick={card => openPicker(card)} />)}
+          <CardPile label="Terre" count={landTotal} cards={cardQuantities(deck.lands)} onPick={card => openPicker(card)} />
+          {deck.basics.length > 0 && <ul className="full basics-list">
+            {deck.basics.map(basic => { const card = CARDS.find(card => card.n === basic.name); return <li className="basic basic-editor" key={basic.name}>
+              {card ? <button className="text-button" onClick={() => setInspect(card)}>{card.it || card.n}</button> : <span>{basic.name}</span>}
+              <div className="basic-controls"><button className="chip" disabled={!card} aria-label={`Diminuisci ${basic.name} nel mazzo`} onClick={() => card && remove(card)}>−</button>
+                <strong aria-live="polite">{basic.count}</strong><button className="chip" disabled={!card || !!additionError(deck, card)} aria-label={`Aumenta ${basic.name} nel mazzo`} onClick={() => card && chooseCard(card)}>+</button></div>
+            </li>; })}
+          </ul>}
+          {!landTotal && <p className="hint">Nessuna terra. Cerca anche le terre base nel catalogo per aggiungerle.</p>}
+        </>}
+        {list && layout === 'list' && <>
           <ul className="full"><li className="grp">Comandante</li><CardRow c={deck.commander} onOpen={setInspect} /></ul>
           {!deck.spells.length && <p className="hint">Nessuna magia. Usa “Aggiungi carte” per iniziare.</p>}
           <div className={groupBy === 'mana' ? 'mana-board' : ''}>
@@ -1245,14 +1396,8 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
           </section>
         </>}
       </section>
-      <details className="deck-analysis" open={analysisOpen} onToggle={event => setAnalysisOpen(event.currentTarget.open)}><summary>Statistiche, curva di mana e analisi</summary>
+      <details className="deck-analysis" open={analysisOpen} onToggle={event => setAnalysisOpen(event.currentTarget.open)}><summary>Curva, ruoli, bracket e prova del mazzo</summary>
       {analysisOpen && <>
-      <div className="tiles">
-        <div><b>{deck.spells.length}</b><span>magie</span></div>
-        <div><b>{landTotal}</b><span>terre</span></div>
-        <div><b>{deck.avgMv.toFixed(1)}</b><span>mana medio</span></div>
-        <div><b className={total === 100 ? 'ok' : 'bad'}>{total}</b><span>totale</span></div>
-      </div>
 
       {plan && (
         <div className="block plan">
@@ -1337,11 +1482,22 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
 
       </>}
       </details>
+      {unsaved && <div className="save-bar" role="region" aria-label="Salvataggio del mazzo">
+        <span className="what"><b>{identity ? 'Modifiche non salvate' : 'Mazzo non salvato'}</b><small>{total}/100 carte · bracket {deck.bracket.bracket}</small></span>
+        <button type="button" className="icon" onClick={copy} aria-label="Copia lista">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>
+        </button>
+        <button type="button" className="cta" onClick={() => { setSaveCopy(false); setSaveOpen(true); }} disabled={saveBlocked}>{identity ? 'Salva modifiche' : 'Salva mazzo'}</button>
+      </div>}
       {picking && (
         <AlternativesDialog
           target={picking.card}
           alternatives={picking.alternatives}
+          deck={deck}
+          tagIndex={tagIndex}
           onClose={() => setPicking(null)}
+          onInspect={card => { setPicking(null); setInspect(card); }}
+          onRemove={card => { setPicking(null); remove(card); }}
           onPick={(card) => apply(picking.card
             ? replaceCard(deck, picking.card, card, tagIndex)
             : addCard(deck, card, tagIndex))}
@@ -1355,44 +1511,114 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
  * Le alternative per uno slot. Sono sempre carte della collezione nei colori
  * del comandante: la schermata non puo' proporre carte che non si possiedono.
  */
-function AlternativesDialog({ target, alternatives, onPick, onClose }: {
+function AlternativesDialog({ target, alternatives, deck, tagIndex, onPick, onClose, onInspect, onRemove }: {
   target: Card | null;
   alternatives: Alternative[];
+  deck: BuiltDeck;
+  tagIndex: TagIndex;
   onPick: (c: Card) => void;
   onClose: () => void;
+  onInspect: (c: Card) => void;
+  onRemove: (c: Card) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [choice, setChoice] = useState<Card | null>(alternatives[0]?.card ?? null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     ref.current?.showModal();
     return () => { ref.current?.close(); previous?.focus() };
   }, []);
+  /**
+   * Prima di confermare si vede cosa cambia: mana medio e ruoli che si
+   * spostano. Sostituire una rimozione con una bomba da otto mana alza il
+   * punteggio e peggiora il mazzo, e qui si nota prima di farlo.
+   */
+  const impact = useMemo(() => {
+    if (!choice) return null;
+    const next = target ? replaceCard(deck, target, choice, tagIndex) : addCard(deck, choice, tagIndex);
+    const roles = ROLES.filter(r => deck.roles[r].target > 0 && deck.roles[r].got !== next.roles[r].got)
+      .map(r => ({ role: r, from: deck.roles[r].got, to: next.roles[r].got, target: deck.roles[r].target }));
+    return { avg: [deck.avgMv, next.avgMv] as const, roles };
+  }, [choice, target, deck, tagIndex]);
+  const choiceName = choice ? choice.it || choice.n : '';
 
   return (
-    <dialog ref={ref} className="action-dialog picker" aria-labelledby="pick-title"
+    <dialog ref={ref} className="action-dialog picker swap-sheet" aria-labelledby="pick-title"
       onCancel={(e) => { e.preventDefault(); onClose() }}>
-      <h2 id="pick-title">{target ? `Al posto di ${target.it || target.n}` : 'Riempi lo slot'}</h2>
+      <div className="swap-head">
+        <h2 id="pick-title">{target ? 'Sostituisci' : 'Riempi lo slot'}</h2>
+        <button type="button" className="close" onClick={onClose} aria-label="Chiudi">✕</button>
+      </div>
+      {target && <div className="swap-out">
+        <img src={imageUrl(target)} alt="" />
+        <span className="meta">
+          <small>ESCE</small>
+          <span className="nm">{target.it || target.n}</span>
+          <span className="tl"><ManaText text={target.m || ''} /> {target.t}</span>
+        </span>
+        <span className="swap-out-actions">
+          <button type="button" className="chip" onClick={() => onInspect(target)}>Scheda</button>
+          <button type="button" className="chip clear" onClick={() => onRemove(target)}>Togli</button>
+        </span>
+      </div>}
+      <div className="sechead"><span>Dalla tua collezione</span><em>stesso ruolo per primo</em></div>
       {!alternatives.length && <p>Non hai altre carte legali nei colori del comandante.</p>}
-      <ul className="alts">
-        {alternatives.map((a) => (
-          <li key={a.card.o}>
-            <button onClick={() => onPick(a.card)}>
-              <img src={imageUrl(a.card)} alt="" loading="lazy" />
-              <span className="meta">
-                <span className="nm">{a.card.it || a.card.n}</span>
-                <span className="tl">{a.card.t}</span>
-                {a.shared.length > 0 && (
-                  <span className="tl">stesso ruolo: {a.shared.map((r) => ROLE_LABEL[r]).join(', ')}</span>
-                )}
-              </span>
-              <span className="mv"><ManaText text={a.card.m} /></span>
+      <ul className="alts alt-grid" role="radiogroup" aria-label="Alternative">
+        {alternatives.map((a) => {
+          const on = choice?.o === a.card.o;
+          return <li key={a.card.o}>
+            <button type="button" role="radio" aria-checked={on} className={on ? 'on' : undefined} onClick={() => setChoice(a.card)}>
+              <img src={imageUrl(a.card, 'normal')} alt="" loading="lazy" width="488" height="680" />
+              <span className="nm">{a.card.it || a.card.n}</span>
+              <span className={a.shared.length ? 'role same' : 'role'}>{a.shared.length ? `✓ ${a.shared.map((r) => ROLE_LABEL[r]).join(', ')}` : 'ruolo diverso'}</span>
+              <span className="tl">MV {target ? `${target.v} → ` : ''}{a.card.v}</span>
             </button>
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
-      <div className="dactions"><button autoFocus onClick={onClose}>Chiudi</button></div>
+      {impact && <div className="swap-impact" aria-live="polite">
+        <span className="lb">Cosa cambia</span>
+        <div><span>Mana medio</span><b>{impact.avg[0].toFixed(2)} → {impact.avg[1].toFixed(2)}</b></div>
+        {impact.roles.map(r => <div key={r.role}><span>{ROLE_LABEL[r.role]}</span>
+          <b className={r.to < r.target ? 'low' : undefined}>{r.from} → {r.to} / {r.target}{r.to < r.target ? ' · sotto quota' : ''}</b></div>)}
+        {!impact.roles.length && <div><span>Ruoli</span><b>invariati</b></div>}
+      </div>}
+      <div className="dactions swap-actions">
+        <button type="button" onClick={onClose}>Annulla</button>
+        <button type="button" className="cta" autoFocus disabled={!choice} onClick={() => choice && onPick(choice)}>{choice ? `Metti ${choiceName}` : 'Scegli una carta'}</button>
+      </div>
     </dialog>
   );
+}
+
+/**
+ * Un gruppo del mazzo come pile di carte sovrapposte: di ogni carta si vede
+ * la fascia in alto con il nome italiano, dell'ultima l'intera illustrazione.
+ */
+function CardPile({ label, count, cards, onPick }: {
+  label: string;
+  count?: number;
+  cards: { card: Card; count: number }[];
+  onPick: (card: Card) => void;
+}) {
+  if (!cards.length) return null;
+  const columns: { card: Card; count: number }[][] = [[], []];
+  cards.forEach((entry, i) => columns[i % 2].push(entry));
+  return <section className="pile-group">
+    <h3>{label} <span>{count ?? cards.reduce((a, c) => a + c.count, 0)}</span></h3>
+    <div className="piles">
+      {columns.map((column, i) => <div key={i} className="pile">
+        {column.map(({ card, count }) => <button key={card.o} type="button" className="pile-card" onClick={() => onPick(card)}
+          aria-label={`${card.it || card.n}${count > 1 ? `, ${count} copie` : ''}: sostituisci, togli o apri la scheda`}>
+          <img src={imageUrl(card, 'normal')} alt="" loading="lazy" width="488" height="680" />
+          <span className="pile-label" aria-hidden="true">
+            <span className="nm">{count > 1 && `${count}× `}{card.it || card.n}</span>
+            <span className="mv"><ManaText text={card.m} /></span>
+          </span>
+        </button>)}
+      </div>)}
+    </div>
+  </section>;
 }
 
 function CardRow({ c, why, quantity = 1, onOpen, onReplace, onRemove }: {
