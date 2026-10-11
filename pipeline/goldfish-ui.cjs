@@ -92,6 +92,7 @@ const ok = (name, cond, detail) => {
 
     await page.getByRole('button', { name: 'Mazzi', exact: true }).click({ timeout });
     await page.locator('.saved .open').filter({ hasText: 'Mazzo di prova' }).click({ timeout });
+    await page.locator('.deck-analysis > summary').click({ timeout });
 
     const panel = page.locator('.block').filter({ hasText: 'Il mazzo parte?' });
     await panel.waitFor({ state: 'visible', timeout });

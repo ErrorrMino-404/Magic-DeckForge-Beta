@@ -44,6 +44,7 @@ jobs:
         run: |
           node pipeline/card-prices.test.ts
           node pipeline/card-usage.test.ts
+          node pipeline/test-manual-deck.mjs
           npm --prefix app run build
 
       - uses: actions/upload-pages-artifact@v3

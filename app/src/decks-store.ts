@@ -98,10 +98,26 @@ export async function saveDeck(deck: BuiltDeck, name: string): Promise<SavedDeck
   return row;
 }
 
+/** Update the same deck; do not overwrite a newer edit or resurrect a deleted row. */
+export async function updateDeck(deck: BuiltDeck, name: string, previous: Pick<SavedDeck, 'id' | 'updatedAt'>): Promise<SavedDeck> {
+  return db.transaction('rw', db.decks, async () => {
+    const current = await db.decks.get(previous.id);
+    if (!current) throw new Error('Questo mazzo è stato eliminato. Salva una copia con un nuovo nome.');
+    if (current.updatedAt !== previous.updatedAt) throw new Error('Il mazzo è cambiato in un’altra scheda. Salva una copia per conservare le tue modifiche.');
+    const row = { ...toSaved(deck, name, Math.max(Date.now(), current.updatedAt + 1), current.id), createdAt: current.createdAt };
+    await db.decks.put(row);
+    return row;
+  });
+}
+
 export async function renameDeck(id: string, name: string): Promise<void> {
   const clean = name.trim().slice(0, 120);
   if (!clean) throw new Error('Il nome non puo essere vuoto.');
-  await db.decks.update(id, { name: clean, updatedAt: Date.now() });
+  await db.transaction('rw', db.decks, async () => {
+    const current = await db.decks.get(id);
+    if (!current) throw new Error('Mazzo non trovato.');
+    await db.decks.update(id, { name: clean, updatedAt: Math.max(Date.now(), current.updatedAt + 1) });
+  });
 }
 
 export async function deleteDeck(id: string): Promise<void> {

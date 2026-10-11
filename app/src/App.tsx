@@ -127,6 +127,7 @@ function Workspace() {
         {visited.includes('decks') && <div hidden={tab !== 'decks' || !!location.deckId}><DecksView visible={tab === 'decks' && !location.deckId} /></div>}
         {openedDecks.map(deck => <div key={deck.id} hidden={location.deckId !== deck.id}>
           <LinkedDeckView saved={deck} onBack={history.length ? back : () => navigate('decks')}
+            onSaved={updated => setOpenedDecks(decks => decks.map(saved => saved.id === updated.id ? updated : saved))}
             onDirtyChange={dirty => { if (dirty) dirtyDecks.current.add(deck.id); else dirtyDecks.current.delete(deck.id); }} />
         </div>)}
         {tab === 'settings' && <SettingsView />}

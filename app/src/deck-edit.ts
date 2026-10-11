@@ -48,7 +48,7 @@ export function restat(parts: DeckParts, tags: TagIndex): BuiltDeck {
   const notes = [...(parts.keep ?? [])];
   for (const role of ROLES) {
     const { got, target } = roles[role];
-    if (target && got < target) notes.push(`${role}: ${got}/${target} - la collezione non ne aveva abbastanza`);
+    if (target && got < target) notes.push(`${role}: ${got}/${target} - sotto obiettivo`);
   }
 
   // Il bracket si ricalcola sulle carte, come tutto il resto: togliere a mano

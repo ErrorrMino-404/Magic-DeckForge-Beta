@@ -64,7 +64,7 @@ function validateIdList(value: unknown, label: string, index: number): string[] 
 
 function validateBasics(value: unknown, index: number): SavedBasic[] | string {
   if (!Array.isArray(value)) return `Mazzo ${index + 1}: terre base non valide.`;
-  if (value.length > 10) return `Mazzo ${index + 1}: troppe voci di terre base.`;
+  if (value.length > MAX_DECK_ENTRIES) return `Mazzo ${index + 1}: troppe voci di terre base.`;
   const out: SavedBasic[] = [];
   for (const b of value) {
     if (!isRecord(b)) return `Mazzo ${index + 1}: terra base non valida.`;

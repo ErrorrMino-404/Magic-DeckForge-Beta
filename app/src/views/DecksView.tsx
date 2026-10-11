@@ -3,7 +3,7 @@ import ManaText from '../ManaText';
 import ActionDialog from '../ActionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BY_ID, CARDS, CARD_TAGS, TAGS, cardById, db } from '../db';
-import { deleteDeck, rehydrate, renameDeck, saveDeck, defaultDeckName } from '../decks-store';
+import { deleteDeck, rehydrate, renameDeck, saveDeck, updateDeck, defaultDeckName } from '../decks-store';
 import {
   BRACKETS, BRACKET_RULES, CATEGORY_LABEL, COMBO_CAVEAT, ROLES, TagIndex, buildCommanderDeck,
   commandersForCard, deckTotal, isBasicLand, isCommander, poolFor, rankCommanders,
@@ -14,7 +14,7 @@ import {
 } from '../engine';
 import { aiEnabled, buildDeckWithAi, loadAiSettings, type AiPlan, type AiSettings } from '../ai';
 import {
-  addCard, alternativesFor, removeCard, replaceCard, restat, type Alternative,
+  addCard, alternativesFor, replaceCard, restat, type Alternative,
 } from '../deck-edit';
 import { colorsOf, imageUrl, type Card, type SavedDeck } from '../types';
 import { countByType, countByTribe } from '../card-facets';
@@ -22,6 +22,8 @@ import { useNavigation } from '../navigation';
 import { liveQuery } from 'dexie';
 import { useSavedDecks } from '../use-saved-decks';
 import { deckCardCount } from '../card-usage';
+import DeckCardSearch from '../DeckCardSearch';
+import { emptyCommanderDeck, addManualCard, removeManualCard, additionError, manaGroups, cardQuantities } from '../manual-deck';
 
 const ROLE_LABEL: Record<Role, string> = {
   ramp: 'mana extra', draw: 'pescata', removal: 'rimozioni', sweeper: 'pulizia campo',
@@ -460,7 +462,7 @@ function useDeckInventory() {
 }
 
 /** Each visited saved deck keeps its own editor while navigating to other sections. */
-export function LinkedDeckView({ saved, onBack, onDirtyChange }: { saved: SavedDeck; onBack: () => void; onDirtyChange: (dirty: boolean) => void }) {
+export function LinkedDeckView({ saved, onBack, onDirtyChange, onSaved }: { saved: SavedDeck; onBack: () => void; onDirtyChange: (dirty: boolean) => void; onSaved: (saved: SavedDeck) => void }) {
   const { owned, error } = useDeckInventory();
   const { decks, loading } = useSavedDecks();
   const latest = decks.find(deck => deck.id === saved.id);
@@ -471,16 +473,18 @@ export function LinkedDeckView({ saved, onBack, onDirtyChange }: { saved: SavedD
     {!loading && !latest && <p className="hint">Mazzo rimosso dall’archivio. Questa scheda conserva la copia aperta.</p>}
     {latest && latest.updatedAt !== saved.updatedAt && <p className="hint">Il mazzo salvato è cambiato. Questa scheda conserva la versione che stai modificando.</p>}
     <DeckDetail deck={built} plan={null} seed={null} owned={owned} tagIndex={tagIndex}
-      savedName={latest?.name ?? saved.name} preserveOnBack onBack={onBack} onDirtyChange={onDirtyChange} />
+      savedName={latest?.name ?? saved.name} savedRecord={saved} saveBlocked={rehydrate(saved, BY_ID).missing.length > 0} preserveOnBack onBack={onBack} onDirtyChange={onDirtyChange} onSaved={onSaved} />
   </>;
 }
 
 export default function DecksView({ visible = true }: { visible?: boolean }) {
-  const { navigate, openDeck } = useNavigation();
+  const { navigate, openDeck, openCard } = useNavigation();
   const { owned, loading: inventoryLoading, error: inventoryError } = useDeckInventory();
   const { decks: savedDecks, loading: decksLoading, error: decksError } = useSavedDecks();
   const loading = inventoryLoading || decksLoading;
   const [deck, setDeck] = useState<BuiltDeck | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [manual, setManual] = useState(false);
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ deck: SavedDeck; action: 'rename' | 'delete' } | null>(null);
@@ -648,17 +652,27 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   }, [owned, tagIndex, bracket]);
 
   if (deck) return (
-    <DeckDetail deck={deck} plan={plan} owned={owned} tagIndex={tagIndex} seed={builtFrom}
-      onBack={() => { setDeck(null); setPlan(null); setBuiltFrom(null) }} />
+    <DeckDetail manual={manual} deck={deck} plan={plan} owned={owned} tagIndex={tagIndex} seed={builtFrom}
+      onBack={() => { setDeck(null); setPlan(null); setBuiltFrom(null); setManual(false) }} />
   );
 
   if (inventoryError || decksError) return <p className="err" role="alert">Impossibile leggere collezione o mazzi. Riapri l’app per riprovare.</p>;
   if (loading) return <div className="pad"><div className="spinner" /></div>;
 
+  if (creating) return <div className="decks">
+    <button className="context-back" onClick={() => setCreating(false)}>← Torna ai mazzi</button>
+    <h2>Crea il tuo mazzo Commander</h2>
+    <DeckCardSearch owned={owned} onInspect={openCard} onChoose={commander => {
+      setManual(true); setPlan(null); setBuiltFrom(null);
+      setDeck(emptyCommanderDeck(commander, tagIndex)); setCreating(false);
+    }} />
+  </div>;
+
   if (!owned.length && !savedDecks.length) return (
     <div className="pad empty">
-      <h2>Nessuna carta</h2>
-      <p>Scansiona qualche carta e qui compariranno i mazzi che puoi costruire.</p>
+      <h2>Il tuo primo mazzo</h2>
+      <p>Scegli un comandante e costruisci il mazzo dal catalogo. Oppure scansiona le tue carte per ricevere proposte.</p>
+      <button className="cta" onClick={() => setCreating(true)}>Crea mazzo</button>
       <button className="cta" onClick={() => navigate('scan')}>Scansiona una carta</button>
     </div>
   );
@@ -696,6 +710,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
         <span>{owned.reduce((a, o) => a + o.qty, 0).toLocaleString('it')} carte in collezione</span>
       </div>
 
+      <button className="cta create-deck" onClick={() => setCreating(true)}>+ Crea mazzo</button>
       <div className="pills">
         <span className="on">Commander</span>
         <span className="off" title="il motore per i 60 carte non c-e ancora">Modern</span>
@@ -1063,21 +1078,32 @@ interface DetailProps {
   tagIndex: TagIndex;
   onBack: () => void;
   savedName?: string;
+  savedRecord?: SavedDeck;
+  saveBlocked?: boolean;
+  manual?: boolean;
   preserveOnBack?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (saved: SavedDeck) => void;
 }
 
-function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedName, preserveOnBack, onDirtyChange }: DetailProps) {
-  const [list, setList] = useState(false);
+function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedName, savedRecord, saveBlocked, manual, preserveOnBack, onDirtyChange, onSaved }: DetailProps) {
+  const [list, setList] = useState(true);
+  const [groupBy, setGroupBy] = useState<'mana' | 'type'>('mana');
+  const [catalogOpen, setCatalogOpen] = useState(!!manual);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [identity, setIdentity] = useState(savedRecord);
+  const [saveCopy, setSaveCopy] = useState(false);
+  const [name, setName] = useState(savedName || defaultDeckName(built));
   const [savedMsg, setSavedMsg] = useState('');
-  const { openCard } = useNavigation();
+  const { openCard, openDeck } = useNavigation();
   const [saveOpen, setSaveOpen] = useState(false);
   const [copyResult, setCopyResult] = useState<{ ok: boolean; text: string } | null>(null);
   // Il mazzo modificato vive qui: quello ricevuto resta il punto di partenza a
   // cui "Annulla modifiche" riporta.
   const [deck, setDeck] = useState(built);
   const [picking, setPicking] = useState<{ card: Card | null; alternatives: Alternative[] } | null>(null);
-  useEffect(() => { setDeck(built); setSavedSnapshot(savedName ? built : null); setSavedMsg('') }, [built]);
+  useEffect(() => { setDeck(built); setSavedSnapshot(savedName ? built : null); setIdentity(savedRecord); setName(savedName || defaultDeckName(built)); setSavedMsg('') }, [built]);
 
   const edited = deck !== built;
   const [savedSnapshot, setSavedSnapshot] = useState<BuiltDeck | null>(savedName ? built : null);
@@ -1112,6 +1138,14 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
     setPicking(null);
   }, []);
 
+  const chooseCard = (card: Card) => {
+    const error = additionError(deck, card);
+    setEditError(error ?? '');
+    if (error) return;
+    setDeck(current => additionError(current, card) ? current : addManualCard(current, card, tagIndex));
+    setSavedMsg('');
+  };
+  const remove = (card: Card) => { setDeck(current => removeManualCard(current, card, tagIndex)); setSavedMsg(''); };
   const total = deckTotal(deck);
   const landTotal = deck.lands.length + deck.basics.reduce((a, b) => a + b.count, 0);
 
@@ -1150,22 +1184,69 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
 
   return (
     <div className="deck">
-      {saveOpen && <ActionDialog title="Salva mazzo" initialName={defaultDeckName(deck)} confirmLabel="Salva mazzo"
+      {saveOpen && <ActionDialog title={saveCopy ? "Salva una copia" : identity ? "Salva modifiche" : "Salva mazzo"} initialName={name} confirmLabel="Salva mazzo"
         onClose={() => setSaveOpen(false)} onConfirm={async name => {
-          await saveDeck(deck, name); setSavedSnapshot(deck); setSavedMsg('salvato');
+          const row = identity && !saveCopy ? await updateDeck(deck, name, identity) : await saveDeck(deck, name);
+          if (saveCopy) { openDeck(row); return; }
+          setIdentity(row); setName(row.name); setSavedSnapshot(deck); setSavedMsg('salvato');
+          onSaved?.(row);
         }} />}
       <div className="dtop">
         <button className="back" onClick={() => { if (preserveOnBack || !unsaved || window.confirm('Il mazzo contiene modifiche non salvate. Vuoi scartarle?')) onBack(); }} aria-label="indietro">←</button>
         <div className="who">
-          {savedName && <strong>{savedName} · Mazzo condiviso</strong>}
+          <strong>{name}{identity ? ' · Mazzo condiviso' : ' · Bozza'}</strong>
           {incomplete && <span className="tl">Lista incompleta: {total}/100</span>}
           <span className="nm">{deck.commander.it || deck.commander.n}</span>{deck.commander.it && <span className="alt-name">{deck.commander.n}</span>}
-          <span className="tl">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : ' · Mazzo salvato'}</span>
+          <span className="tl">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : identity ? ' · Mazzo salvato' : ' · Costruzione manuale'}</span>
           {seed && <span className="tl seedline">costruito attorno a {seed.it || seed.n}</span>}
         </div>
         <Pips mask={deck.commander.i} />
       </div>
 
+      <section className="manual-editor" aria-label="Editor del mazzo">
+        <div className="editor-heading"><strong>{total}/100 carte</strong><span>{100 - total > 0 ? `${100 - total} slot liberi` : total === 100 ? 'Lista completa' : 'Troppe carte'}</span></div>
+        <div className="dactions deck-actions">
+          <button className="primary" onClick={() => { setCatalogOpen(value => !value); setList(true); }} aria-expanded={catalogOpen}>{catalogOpen ? 'Chiudi ricerca' : '+ Aggiungi carte'}</button>
+          <button onClick={() => { setSaveCopy(false); setSaveOpen(true); }} disabled={!unsaved || saveBlocked}>{!unsaved ? 'Salvato' : identity ? 'Salva modifiche' : 'Salva mazzo'}</button>
+          {identity && <button disabled={saveBlocked} onClick={() => { setSaveCopy(true); setSaveOpen(true); }}>Salva copia</button>}
+          <button onClick={copy}>Copia lista</button>
+          {edited && unsaved && <button onClick={() => { setDeck(savedSnapshot ?? built); setPicking(null); setEditError(''); }}>Annulla modifiche</button>}
+        </div>
+        {saveBlocked && <p className="err" role="alert">Alcune carte del mazzo non sono nel catalogo. Aggiorna il catalogo prima di salvare, per non perderle.</p>}
+        {savedMsg === 'salvato' && !unsaved && <p role="status" className="ok">Mazzo salvato</p>}
+        {copyResult && <p role={copyResult.ok ? 'status' : 'alert'} className={copyResult.ok ? 'ok' : 'err'}>{copyResult.text}</p>}
+        {editError && <p role="alert" className="err">{editError}</p>}
+        {catalogOpen && <DeckCardSearch deck={deck} owned={owned} onChoose={chooseCard} onInspect={setInspect} />}
+        <div className="list-toolbar">
+          <button className="chip" onClick={() => setList(value => !value)}>{list ? 'Nascondi le carte' : `Vedi la lista (${total}/100)`}</button>
+          <label>Raggruppa per <select value={groupBy} onChange={event => { setGroupBy(event.target.value as 'mana' | 'type'); setList(true); }}>
+            <option value="mana">Valore di mana</option><option value="type">Magie e terre</option>
+          </select></label>
+        </div>
+        {list && <>
+          <ul className="full"><li className="grp">Comandante</li><CardRow c={deck.commander} onOpen={setInspect} /></ul>
+          {!deck.spells.length && <p className="hint">Nessuna magia. Usa “Aggiungi carte” per iniziare.</p>}
+          <div className={groupBy === 'mana' ? 'mana-board' : ''}>
+            {(groupBy === 'mana' ? manaGroups(deck.spells) : [{ mana: -1, label: 'Magie', cards: deck.spells }]).map(group => <section className="mana-group" key={group.mana}>
+              <h3>{group.label} <span>{group.cards.length}</span></h3>
+              <ul className="full">{cardQuantities(group.cards).map(({ card, count }) => <CardRow key={card.o} c={card} quantity={count} onOpen={setInspect}
+                why={plan?.why.get(card.o)} onReplace={() => openPicker(card)} onRemove={() => remove(card)} />)}</ul>
+            </section>)}
+          </div>
+          <section className="mana-group"><h3>Terre <span>{landTotal}</span></h3>
+            <ul className="full">{cardQuantities(deck.lands).map(({ card, count }) => <CardRow key={card.o} c={card} quantity={count} onOpen={setInspect} onReplace={() => openPicker(card)} onRemove={() => remove(card)} />)}
+              {deck.basics.map(basic => { const card = CARDS.find(card => card.n === basic.name); return <li className="basic basic-editor" key={basic.name}>
+                {card ? <button className="text-button" onClick={() => setInspect(card)}>{card.it || card.n}</button> : <span>{basic.name}</span>}
+                <div className="basic-controls"><button className="chip" disabled={!card} aria-label={`Diminuisci ${basic.name} nel mazzo`} onClick={() => card && remove(card)}>−</button>
+                  <strong aria-live="polite">{basic.count}</strong><button className="chip" disabled={!card || !!additionError(deck, card)} aria-label={`Aumenta ${basic.name} nel mazzo`} onClick={() => card && chooseCard(card)}>+</button></div>
+              </li>; })}
+            </ul>
+            {!landTotal && <p className="hint">Nessuna terra. Cerca anche le terre base nel catalogo per aggiungerle.</p>}
+          </section>
+        </>}
+      </section>
+      <details className="deck-analysis" open={analysisOpen} onToggle={event => setAnalysisOpen(event.currentTarget.open)}><summary>Statistiche, curva di mana e analisi</summary>
+      {analysisOpen && <>
       <div className="tiles">
         <div><b>{deck.spells.length}</b><span>magie</span></div>
         <div><b>{landTotal}</b><span>terre</span></div>
@@ -1253,53 +1334,9 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
         </div>
       )}
 
-      <div className="dactions deck-actions">
-        <button onClick={() => setSaveOpen(true)} disabled={!unsaved}>
-          {!unsaved ? 'Salvato' : savedName ? 'Salva come nuovo mazzo' : 'Salva mazzo'}
-        </button>
-        <button onClick={copy}>Copia lista</button>
-        {edited && <button onClick={() => { setDeck(built); setPicking(null) }}>Annulla modifiche</button>}
-        <button className="primary" onClick={() => setList((v) => !v)}>
-          {list ? 'Nascondi le carte' : `Vedi la lista (${total}/100)`}
-        </button>
-      </div>
 
-      {savedMsg === 'salvato' && !unsaved && <p role="status" className="ok">Mazzo salvato</p>}
-
-      {copyResult && <p role={copyResult.ok ? 'status' : 'alert'} className={copyResult.ok ? 'ok' : 'err'}>{copyResult.text}</p>}
-
-      {list && total < 100 && (
-        <div className="freeslot">
-          <span>{100 - total} {100 - total === 1 ? 'slot libero' : 'slot liberi'}</span>
-          <button onClick={() => openPicker(null)}>Riempi</button>
-        </div>
-      )}
-
-      {list && (
-        <ul className="full">
-          <li className="grp">Comandante</li>
-          <CardRow c={deck.commander} onOpen={setInspect} />
-          <li className="grp">Magie ({deck.spells.length})</li>
-          {deck.spells.map((c) => (
-            <CardRow key={c.o} c={c} onOpen={setInspect} why={plan?.why.get(c.o)}
-              onReplace={() => openPicker(c)}
-              onRemove={() => apply(removeCard(deck, c, tagIndex))} />
-          ))}
-          <li className="grp">Terre ({landTotal})</li>
-          {deck.lands.map((c) => (
-            <CardRow key={c.o} c={c} onOpen={setInspect}
-              onReplace={() => openPicker(c)}
-              onRemove={() => apply(removeCard(deck, c, tagIndex))} />
-          ))}
-          {deck.basics.map(b => {
-            const card = CARDS.find(card => card.n === b.name);
-            return <li key={b.name} className="basic"><span>{b.count}×</span>
-              {card ? <button className="text-button" onClick={() => setInspect(card)} aria-label={`Dettagli di ${card.it || card.n}`}>{card.it || card.n}</button> : b.name}
-            </li>;
-          })}
-        </ul>
-      )}
-
+      </>}
+      </details>
       {picking && (
         <AlternativesDialog
           target={picking.card}
@@ -1358,9 +1395,10 @@ function AlternativesDialog({ target, alternatives, onPick, onClose }: {
   );
 }
 
-function CardRow({ c, why, onOpen, onReplace, onRemove }: {
+function CardRow({ c, why, quantity = 1, onOpen, onReplace, onRemove }: {
   c: Card;
   why?: string;
+  quantity?: number;
   onOpen?: (c: Card) => void;
   onReplace?: () => void;
   onRemove?: () => void;
@@ -1374,7 +1412,7 @@ function CardRow({ c, why, onOpen, onReplace, onRemove }: {
         aria-label={`Dettagli di ${c.it || c.n}`}>
         <img src={imageUrl(c)} alt="" loading="lazy" />
         <span className="nm">
-          {c.it || c.n}{c.it && <small className="alt-name">{c.n}</small>}
+          {quantity > 1 && `${quantity}× `}{c.it || c.n}{c.it && <small className="alt-name">{c.n}</small>}
           {why && <small className="why-ai">{why}</small>}
         </span>
         <span className="mv"><ManaText text={c.m} /></span>

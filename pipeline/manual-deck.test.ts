@@ -1,0 +1,92 @@
+import '../app/node_modules/fake-indexeddb/auto/index.mjs';
+import assert from 'node:assert/strict';
+import { emptyCommanderDeck, addManualCard, removeManualCard, copyLimit, copiesInDeck, manaGroups, cardQuantities } from '../app/src/manual-deck';
+import { TagIndex } from '../app/src/engine/tagindex';
+import { deckTotal } from '../app/src/engine/build';
+import { saveDeck, updateDeck, renameDeck, rehydrate } from '../app/src/decks-store';
+import { db } from '../app/src/db';
+import { validateBackup } from '../app/src/collection-backup';
+import { decksForCard } from '../app/src/card-usage';
+import type { Card } from '../app/src/types';
+
+const card = (o: string, fields: Partial<Card> = {}): Card => ({ o, n: o, s: 'test', m: '{1}', v: 1, t: 'Artifact', x: '', c: 0, i: 0, l: 1, r: 1, ...fields });
+const commander = card('Commander', { t: 'Legendary Creature', i: 31 });
+const spell = card('Spell', { v: 2 });
+const plains = card('Plains', { t: 'Basic Land — Plains', v: 0, i: 1, p: 1 });
+const snow = card('Snow-Covered Plains', { t: 'Basic Snow Land — Plains', v: 0, i: 1, p: 1 });
+const land = card('Nonbasic', { t: 'Land', v: 0 });
+const tags = new TagIndex([], {});
+
+async function main() {
+  let deck = emptyCommanderDeck(commander, tags);
+  assert.equal(deckTotal(deck), 1, 'A manual draft starts with only its commander');
+  assert.throws(() => emptyCommanderDeck(spell, tags));
+  deck = addManualCard(deck, spell, tags);
+  assert.equal(deckTotal(deck), 2);
+  assert.equal(deck.avgMv, 2);
+  assert.equal(deck.curve[2], 1);
+  assert.throws(() => addManualCard(deck, spell, tags), /limite/);
+  assert.throws(() => addManualCard(deck, commander, tags), /compatibile/);
+  assert.throws(() => addManualCard(deck, card('Banned', { l: 0 }), tags), /legale/);
+  assert.throws(() => addManualCard(emptyCommanderDeck(card('Red', { t: 'Legendary Creature', i: 8 }), tags), plains, tags), /compatibile/);
+  deck = addManualCard(addManualCard(addManualCard(deck, plains, tags), plains, tags), snow, tags);
+  assert.equal(copiesInDeck(deck, plains), 2);
+  assert.equal(copiesInDeck(deck, snow), 1);
+  deck = removeManualCard(deck, plains, tags);
+  assert.equal(copiesInDeck(deck, plains), 1);
+  deck = removeManualCard(deck, snow, tags);
+  assert.equal(deck.basics.length, 1);
+  deck = addManualCard(deck, land, tags);
+  assert.equal(deck.lands.length, 1);
+  assert.throws(() => addManualCard(deck, land, tags), /limite/);
+  assert.equal(removeManualCard(deck, commander, tags), deck);
+
+  const rats = card('Rat Colony', { x: 'A deck can have any number of cards named Rat Colony.' });
+  const nazgul = card('Nazgûl', { x: 'A deck can have up to nine cards named Nazgûl.' });
+  assert.equal(copyLimit(rats), 99);
+  assert.equal(copyLimit(nazgul), 9);
+  let ratsDeck = addManualCard(addManualCard(emptyCommanderDeck(commander, tags), rats, tags), rats, tags);
+  assert.equal(cardQuantities(ratsDeck.spells)[0].count, 2);
+  ratsDeck = removeManualCard(ratsDeck, rats, tags);
+  assert.equal(copiesInDeck(ratsDeck, rats), 1, 'Removing one repeated card does not remove every copy');
+  let nine = emptyCommanderDeck(commander, tags);
+  for (let i = 0; i < 9; i++) nine = addManualCard(nine, nazgul, tags);
+  assert.throws(() => addManualCard(nine, nazgul, tags), /limite/);
+  let full = emptyCommanderDeck(commander, tags);
+  for (let i = 0; i < 99; i++) full = addManualCard(full, plains, tags);
+  assert.equal(deckTotal(full), 100);
+  assert.throws(() => addManualCard(full, spell, tags), /100 carte/);
+  const groups = manaGroups([card('Huge', { v: 10 }), spell, card('Zero', { v: 0 }), card('Seven', { v: 7 })]);
+  assert.deepEqual(groups.map(group => [group.label, group.cards.length]), [['Mana 0', 1], ['Mana 2', 1], ['Mana 7+', 2]]);
+
+  await db.open();
+  const saved = await saveDeck(deck, 'Manual draft');
+  assert.equal(await db.owned.count(), 0, 'Building from the catalog does not add cards to the collection');
+  const edited = addManualCard(deck, rats, tags);
+  const updated = await updateDeck(edited, 'My Commander deck', saved);
+  assert.equal(await db.decks.count(), 1, 'Save changes updates the original deck');
+  assert.equal(updated.id, saved.id);
+  assert.equal(updated.createdAt, saved.createdAt);
+  assert.ok(updated.updatedAt > saved.updatedAt);
+  assert.equal(updated.spells.length, 2);
+  assert.equal(decksForCard(await db.decks.toArray(), rats).length, 1);
+  const hydrated = rehydrate(updated, new Map([commander, spell, land, rats].map(card => [card.o, card])));
+  assert.equal(hydrated.total, deckTotal(edited));
+  assert.deepEqual(hydrated.missing, []);
+  assert.equal(validateBackup({ version: 2, exportedAt: Date.now(), owned: [], decks: [updated] }).ok, true);
+  assert.equal(validateBackup({ version: 2, exportedAt: 0, owned: [], decks: [{ ...updated,
+    basics: Array.from({ length: 11 }, (_, index) => ({ name: `Basic ${index}`, color: 'W', count: 1 })),
+  }] }).ok, true, 'All normal/snow basic land variants fit in a backup');
+  await assert.rejects(() => updateDeck(deck, 'Stale', saved), /cambiato/);
+  await renameDeck(updated.id, 'Renamed elsewhere');
+  await assert.rejects(() => updateDeck(deck, 'Stale after rename', updated), /cambiato/);
+  assert.equal((await db.decks.get(updated.id))?.name, 'Renamed elsewhere');
+  await saveDeck(edited, 'A separate copy');
+  assert.equal(await db.decks.count(), 2);
+  await db.decks.delete(updated.id);
+  await assert.rejects(() => updateDeck(deck, 'Do not resurrect', updated), /eliminato/);
+  assert.equal(await db.decks.count(), 1);
+  db.close();
+  console.log('PASS: manual Commander creation, legality, colors, copies, basics, 100-card limit, mana groups, save/reopen, backup, shared membership and concurrent updates.');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
