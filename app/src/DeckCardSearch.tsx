@@ -5,7 +5,7 @@ import { isCommander, playableUnder, type BuiltDeck, type OwnedCard } from './en
 import { additionError, copiesInDeck } from './manual-deck';
 import { imageUrl, type Card } from './types';
 import ManaText from './ManaText';
-import { MANA_ORDERS, compareCardNames, compareManaValue, type ManaOrder } from './card-order';
+import { catalogPrice, CARD_ORDERS, compareCardNames, compareCardOrder, type CardOrder } from './card-order';
 
 export default function DeckCardSearch({ deck, owned, onChoose, onInspect }: {
   deck?: BuiltDeck; owned: OwnedCard[]; onChoose: (card: Card) => void; onInspect?: (card: Card) => void;
@@ -13,7 +13,7 @@ export default function DeckCardSearch({ deck, owned, onChoose, onInspect }: {
   const [query, setQuery] = useState('');
   const [ownedOnly, setOwnedOnly] = useState(false);
   const [mana, setMana] = useState('all');
-  const [order, setOrder] = useState<'name' | ManaOrder>('name');
+  const [order, setOrder] = useState<'name' | CardOrder>('name');
   const stock = useMemo(() => new Map(owned.map(row => [row.card.o, row.qty])), [owned]);
   const matches = useMemo(() => {
     const search = createCardSearch(query, tagsOf);
@@ -21,7 +21,7 @@ export default function DeckCardSearch({ deck, owned, onChoose, onInspect }: {
       && (!ownedOnly || (stock.get(card.o) ?? 0) > 0)
       && (mana === 'all' || (mana === '7+' ? card.v >= 7 : card.v === Number(mana)))
       && search(card) > 0)
-      .sort((a, b) => order === 'name' ? compareCardNames(a, b) : compareManaValue(a, b, order));
+      .sort((a, b) => order === 'name' ? compareCardNames(a, b) : compareCardOrder(a, b, order));
   }, [query, deck?.commander.o, ownedOnly, stock, mana, order]);
   const [limit, setLimit] = useState(24);
   return <section className="deck-catalog" aria-label={deck ? 'Aggiungi carte dal catalogo' : 'Scegli il comandante'}>
@@ -35,7 +35,7 @@ export default function DeckCardSearch({ deck, owned, onChoose, onInspect }: {
       </select></label>
       <label>Ordina per<select value={order} onChange={event => { setOrder(event.target.value as typeof order); setLimit(24); }}>
         <option value="name">Nome</option>
-        {MANA_ORDERS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        {CARD_ORDERS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label className="catalog-owned"><input type="checkbox" checked={ownedOnly} onChange={event => { setOwnedOnly(event.target.checked); setLimit(24); }} />Solo carte possedute</label>
     </div>
@@ -47,6 +47,7 @@ export default function DeckCardSearch({ deck, owned, onChoose, onInspect }: {
         <img src={imageUrl(card)} alt="" loading="lazy" width="48" height="67" />
         <div><strong>{card.it || card.n}</strong>{card.it && <small>{card.n}</small>}
           <span><ManaText text={card.m} /> · {card.t}</span>
+          {order.startsWith('price-') && <small>{catalogPrice(card)}</small>}
           <small>Possiedi {stock.get(card.o) ?? 0}{deck && ` · Nel mazzo ${copiesInDeck(deck, card)}`}</small>
           {reason && <small>{reason}</small>}
         </div>

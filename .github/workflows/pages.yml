@@ -45,6 +45,7 @@ jobs:
           node pipeline/card-prices.test.ts
           node pipeline/card-usage.test.ts
           node pipeline/test-manual-deck.mjs
+          node --experimental-transform-types --loader ./pipeline/ts-extension-loader.mjs pipeline/collection-filters.test.ts
           npm --prefix app run build
 
       - uses: actions/upload-pages-artifact@v3

@@ -1,4 +1,5 @@
 import ManaText from './ManaText';
+import { expansionLabel } from './collection-filters';
 import CardPrices from './CardPrices';
 import CardSynergies from './CardSynergies';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -147,6 +148,8 @@ export default function CardSheet({ card, required, inCollection, onBack, backLa
               {card.pw != null && card.tg != null && <b>{card.pw}/{card.tg}</b>}
               {card.g === 1 && <span className="gc-badge">Game Changer</span>}
             </p>
+
+            <p className="csline">Espansione della stampa in catalogo · {expansionLabel(card)}</p>
 
             <section className="cs-owned" aria-label="Copie nella collezione">
               {ownedError ? <p role="alert" className="err">Quantità non disponibile.</p> : <>

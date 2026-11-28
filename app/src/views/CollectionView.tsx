@@ -12,8 +12,8 @@ import { useSavedDecks } from '../use-saved-decks';
 import { deckMembershipCounts } from '../card-usage';
 import FilterPanel from '../FilterPanel';
 import ManaText from '../ManaText';
-import { COLOR_LABELS, collectionExpansions, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
-import { MANA_ORDERS, compareManaValue, type ManaOrder } from '../card-order';
+import { COLOR_LABELS, LEGEND_FILTERS, type LegendFilter, collectionExpansions, expansionLabel, matchesCollectionFilters, restoreRemoved } from '../collection-filters';
+import { catalogPrice, CARD_ORDERS, compareCardOrder, type CardOrder } from '../card-order';
 
 interface Row { card?: Card; owned: Owned }
 
@@ -48,13 +48,15 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
   const [manaFilter, setManaFilter] = useState<string | null>(null);
   const [formatFilter, setFormatFilter] = useState<FormatName | null>(null);
   const [expansionFilter, setExpansionFilter] = useState<string | null>(null);
-  const [order, setOrder] = useState<'recent' | ManaOrder>('recent');
+  const [legendFilter, setLegendFilter] = useState<LegendFilter>('all');
+  const [order, setOrder] = useState<'recent' | CardOrder>('recent');
   const [removed, setRemoved] = useState<Owned[]>([]);
   const [editBusy, setEditBusy] = useState(false);
   const editing = useRef(false);
   const resetFilters = () => {
     setTypeFilter(null); setTribeFilter(null); setColorFilters([]); setManaFilter(null); setFormatFilter(null);
     setExpansionFilter(null);
+    setLegendFilter('all');
   };
   const toggleColor = (color: string) => setColorFilters(current => current.includes(color) ? current.filter(c => c !== color) : [...current, color]);
   const [typeFilter, setTypeFilter] = useState<CardType | null>(null);
@@ -140,10 +142,10 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
       if (!search(r.card)) return false;
       if (typeFilter && primaryType(r.card) !== typeFilter) return false;
       if (tribeFilter && !tribesOf(r.card).includes(tribeFilter)) return false;
-      return matchesCollectionFilters(r.card, colorFilters, manaFilter, formatFilter, expansionFilter);
+      return matchesCollectionFilters(r.card, colorFilters, manaFilter, formatFilter, expansionFilter, legendFilter);
     });
-    return order === 'recent' ? matches : matches.sort((a, b) => compareManaValue(a.card, b.card, order));
-  }, [knownRows, q, typeFilter, tribeFilter, colorFilters, manaFilter, formatFilter, expansionFilter, order]);
+    return order === 'recent' ? matches : matches.sort((a, b) => compareCardOrder(a.card, b.card, order));
+  }, [knownRows, q, typeFilter, tribeFilter, colorFilters, manaFilter, formatFilter, expansionFilter, legendFilter, order]);
 
   // I conteggi vengono da tutta la collezione, non da cio' che e' filtrato:
   // altrimenti scegliendo "Creature" spariscono le altre voci e non si torna
@@ -169,10 +171,12 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
   }, [knownRows]);
 
   const shown = focusedCard ? knownRows.filter(row => row.card.o === focusedCard) : filteredRows;
-  const showManaValue = !focusedCard && order !== 'recent';
+  const showManaValue = !focusedCard && order.startsWith('mana-');
+  const showPrice = !focusedCard && order.startsWith('price-');
   const usageCounts = useMemo(() => deckMembershipCounts(decks, knownRows.map(row => row.card)), [knownRows, decks]);
 
   const activeFilters = [
+    ...(legendFilter !== 'all' ? [{ key: 'legend', label: LEGEND_FILTERS[legendFilter], clear: () => setLegendFilter('all') }] : []),
     ...(expansionFilter !== null ? [{ key: 'expansion', label: expansions.find(s => s.key === expansionFilter)?.label || expansionFilter.toUpperCase() || 'Espansione non disponibile', clear: () => setExpansionFilter(null) }] : []),
     ...(tribeFilter ? [{ key: 'tribe', label: tribeFilter, clear: () => setTribeFilter(null) }] : []),
     // I colori hanno i loro interruttori sempre visibili: ripeterli qui come
@@ -299,7 +303,7 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
             <label className="collection-order">Ordina per
               <select value={order} onChange={event => setOrder(event.target.value as typeof order)}>
                 <option value="recent">Aggiunta recente</option>
-                {MANA_ORDERS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                {CARD_ORDERS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
           </div>
@@ -311,6 +315,11 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
           </div>}
           {filtersOpen && <FilterPanel count={shown.length} onClose={() => setFiltersOpen(false)}>
           <div className="facets">
+            <label className="facetlabel" htmlFor="collection-legend">Carte leggendarie e comandanti</label>
+            <select id="collection-legend" className="filter" value={legendFilter}
+              onChange={event => setLegendFilter(event.target.value as LegendFilter)}>
+              {Object.entries(LEGEND_FILTERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
             <label className="facetlabel" htmlFor="collection-expansion">Espansione</label>
             <select id="collection-expansion" className="filter" value={expansionFilter ?? '__all'}
               onChange={e => setExpansionFilter(e.target.value === '__all' ? null : e.target.value)}>
@@ -372,8 +381,9 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
                   {owned.foil > 0 && <span className="tile-flag foil" aria-hidden="true">foil</span>}
                   {usage > 0 && <span className="tile-flag in-deck" aria-hidden="true"><i />{usage === 1 ? 'in mazzo' : `in ${usage} mazzi`}</span>}
                 </button>
-                <div className="tile-caption" aria-hidden="true">
+                <div className="tile-caption" aria-hidden={showPrice ? undefined : true}>
                   <span className="tile-name">{name}</span>
+                  {showPrice && <span>{catalogPrice(card)}</span>}
                   {manaValue !== null && <span className="tile-mana-value" title={`Valore di mana ${manaValue}`}>{manaValue}</span>}
                 </div>
               </li>;
@@ -397,7 +407,8 @@ export default function CollectionView({ focusedCard }: { focusedCard?: string }
                     {card.it && <span className="alt-name">{card.n}</span>}
                     <span className="tl">{card.t}</span>
                     {manaLabel && <span className="tl collection-mana-value">{manaLabel}</span>}
-                    <span className="tl">{card.set ? `${card.setName || card.set.toUpperCase()} (${card.set.toUpperCase()})` : 'Espansione non disponibile'}</span>
+                    <span className="tl">{expansionLabel(card)}</span>
+                    {showPrice && <span className="tl">{catalogPrice(card)}</span>}
                   </span>
                 </button>
                 <div className="qty" role="group" aria-label={`Quantità di ${card.it || card.n}`}>

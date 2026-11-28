@@ -5,6 +5,7 @@ export interface Card {
   s: string;      // id stampa (per l'immagine Scryfall)
   set?: string;   // codice espansione della stampa nel catalogo
   setName?: string; // nome espansione della stampa nel catalogo
+  eurCents?: number; // prezzo non foil della stampa in catalogo
   m: string;      // costo di mana
   v: number;      // mana value
   t: string;      // type line

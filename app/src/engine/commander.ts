@@ -46,16 +46,23 @@ export const SCORE_WEIGHTS = {
 
 const COMMANDER_BIT = 1;      // vedi FORMATS in ../types
 
-/** Puo' fare da comandante? Creatura leggendaria, o lo dice il testo. */
+const frontType = (c: Card) => c.t.split(' // ')[0];
+export const isLegendary = (c: Card) => /\bLegendary\b/.test(frontType(c));
+
+/** Single-card commanders use the front face and Commander legality. */
 export function isCommander(c: Card): boolean {
   if (!(c.l & COMMANDER_BIT)) return false;
-  if (/Legendary/.test(c.t) && /Creature/.test(c.t)) return true;
-  // Planeswalker con la clausola, Background, e simili.
-  return /can be your commander/i.test(c.x);
+  const type = frontType(c);
+  if (isLegendary(c)) {
+    if (/\bCreature\b/.test(type)) return true;
+    if (/\b(Vehicle|Spacecraft)\b/.test(type) && c.pw != null && c.tg != null) return true;
+    // Grist is also a creature in every zone except the battlefield.
+    if (c.n === 'Grist, the Hunger Tide') return true;
+  }
+  return /can be your commander/i.test(c.x.split('\n//\n')[0]);
 }
 
 /** The deck builder uses a card's front face; modal double-faced cards stay spells. */
-const frontType = (c: Card) => c.t.split(' // ')[0];
 export const isLandCard = (c: Card) => /Land/.test(frontType(c));
 
 /** Un mazzo Commander e' singleton: le terre base sono l'unica eccezione. */

@@ -16,7 +16,7 @@ Funziona offline, in italiano e in inglese, senza account e senza server.
 ## Cosa fa
 
 - **Riconosce il titolo delle carte dalla fotocamera.** OCR in italiano e in inglese, sul
-  telefono. Delle 30.803 carte dell'indice, 28.671 hanno anche il nome italiano stampato.
+  telefono. Delle 31.089 carte dell'indice, 28.994 hanno anche il nome italiano stampato.
 - **Tiene la collezione in locale**, con ricerca per nome o effetto, filtri combinabili,
   statistiche e backup esportabile in JSON.
 - **Costruisce mazzi Commander da 100 carte** usando solo le carte possedute: sceglie il
@@ -64,7 +64,9 @@ con i pulsanti di colore e tipo e aprire **Altri filtri** per scegliere espansio
 valore di mana, formato o tribù. Tocca **Statistiche** per espandere il riepilogo.
 
 I tre pulsanti di vista alternano **Griglia fitta**, **Carte grandi** e **Lista con quantità**.
-Da **Ordina per** scegli **Mana crescente**, **Mana decrescente** o **Aggiunta recente**.
+In **Altri filtri → Carte leggendarie e comandanti** puoi scegliere **Leggendarie**, **Non leggendarie** o **Possibili comandanti**. Quest’ultima voce mostra le carte possedute che possono guidare un mazzo da sole.
+Da **Ordina per** puoi ordinare per aggiunta recente, valore di mana o prezzo in euro. Mana e prezzo sono disponibili in entrambi i versi anche nel catalogo del mazzo manuale.
+Il prezzo è quello della stampa non foil alla data di aggiornamento del catalogo. Le carte senza quotazione compaiono in fondo in entrambi i versi.
 L'ordinamento per mana usa il valore di mana della carta, con il nome a parità di valore.
 
 ### Cercare carte per un mazzo
@@ -107,7 +109,7 @@ radice perche' il workflow lo carica da li'; i sorgenti vivono in `app/`, `pipel
 | `design/` | i mockup delle schermate |
 | `index.html` | pagina d'ingresso del sito compilato, riferimenti a bundle e manifest |
 | `assets/` | bundle JS e CSS compilati da Vite (React, motore mazzi, UI) |
-| `data/` | indice carte e tag compressi: `cards.json.gz` (~5,4 MB) e `tags.json.gz` (~1 MB) |
+| `data/` | indice carte e tag compressi: `cards.json.gz` (~6,1 MB) e `tags.json.gz` (~1 MB) |
 | `mana/` | simboli SVG dei costi di mana (84 file) |
 | `tesseract/` | motore OCR (`worker.min.js`, i due `.wasm.js` con e senza SIMD) e i modelli lingua `eng.traineddata.gz` / `ita.traineddata.gz` |
 | `sw.js`, `workbox-*.js` | service worker e runtime Workbox per la cache offline |
@@ -177,6 +179,7 @@ I profili sono locali: lo scambio tra dispositivi avviene tramite file.
 
 In **Collezione → Altri filtri → Espansione** puoi selezionare un set presente nella
 collezione, con il conteggio delle copie, e combinarlo con gli altri filtri.
+Nome e codice dell'espansione compaiono anche nella scheda della carta, sotto il tipo.
 Il set mostrato si riferisce alla stampa nel catalogo: le quantità possedute
 sono aggregate per `oracle_id` e non distinguono le ristampe effettive.
 
@@ -348,7 +351,7 @@ da 100 carte e tutte le risorse rispondono, mentre un URL mai visitato fallisce.
 
 Il PC non deve rimanere acceso dopo il download. La rete serve per installazione, aggiornamenti e miniature mai caricate.
 I nomi, il testo, il riconoscimento e la generazione mazzi restano locali.
-L'OCR carica i modelli inglese e italiano insieme e il matcher cerca in entrambe le lingue: 28.671 delle 30.803 carte dell'indice hanno il nome italiano stampato. I frame molto vecchi restano da verificare su carte fisiche.
+L'OCR carica i modelli inglese e italiano insieme e il matcher cerca in entrambe le lingue. I frame molto vecchi restano da verificare su carte fisiche.
 
 L'hosting serve solo file statici: non richiede container, Mac o Apple Developer Program.
 Se si usa un server proprio basta un server statico con HTTPS, eventualmente un singolo container.
@@ -417,8 +420,7 @@ legalita' formato per formato, rank EDHREC, andamento del prezzo e copie possedu
 
 Il testo compare nella lingua stampata sulla carta quando c'e', con l'originale
 inglese a un tocco: e' l'inglese che fa fede quando si discute una regola.
-26.050 carte su 30.803 hanno il testo italiano; costa **1,47 MB** sull'indice
-(da 4,88 a 6,35 MB), preso dal campo `printed_text` di Scryfall.
+26.361 carte su 31.089 hanno il testo italiano, ricavato dal campo `printed_text` di Scryfall.
 
 Nota: l'immagine mostrata e' quella della stampa inglese, perche' l'indice tiene
 un solo id di stampa per carta. L'illustrazione e' identica, cambia solo il nome

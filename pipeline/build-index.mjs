@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { stat, mkdir, readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { euroCents } from '../app/src/card-prices.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RAW = join(ROOT, 'data', 'raw');
@@ -101,6 +102,8 @@ async function buildCards() {
       l: legal,
       r: { common: 0, uncommon: 1, rare: 2, mythic: 3 }[c.rarity] ?? 4,
     };
+    const price = euroCents(c.prices?.eur);
+    if (price !== null) card.eurCents = price;
     if (c.edhrec_rank != null) card.e = c.edhrec_rank;
     if (c.keywords?.length) card.k = c.keywords;
     if (c.produced_mana?.length) card.p = mask(c.produced_mana, COLOR_BIT);

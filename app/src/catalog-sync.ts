@@ -1,4 +1,5 @@
 import type { Card } from './types';
+import { euroCents } from './card-prices';
 import { COLOR_BIT, FORMATS } from './types';
 
 const API = 'https://api.scryfall.com';
@@ -20,6 +21,7 @@ interface ScryfallCard {
   rarity?: string; edhrec_rank?: number; keywords?: string[]; produced_mana?: string[];
   power?: string; toughness?: string; game_changer?: boolean;
   printed_name?: string; printed_text?: string;
+  prices?: { eur?: string | null };
 }
 
 function mask(values: string[] | undefined, bits: Record<string, number>) {
@@ -94,6 +96,8 @@ export function compactCard(card: ScryfallCard, italian?: ScryfallCard, previous
     c: mask(card.colors, COLOR_BIT), i: mask(card.color_identity, COLOR_BIT), l: legal,
     r: rarity[card.rarity || ''] ?? 4,
   };
+  const price = euroCents(card.prices?.eur);
+  if (price !== null) result.eurCents = price;
   if (card.edhrec_rank != null) result.e = card.edhrec_rank;
   if (card.keywords?.length) result.k = card.keywords;
   if (card.produced_mana?.length) result.p = mask(card.produced_mana, COLOR_BIT);
