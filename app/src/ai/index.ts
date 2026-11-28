@@ -1,4 +1,6 @@
 import type { Card } from '../types';
+import { THEMES } from '../engine/cube';
+import { commanderThemeEvidence, themeSupportBonus } from '../engine/theme';
 import {
   buildCommanderDeck, cardScore, filterForBracket, poolFor, synergyCtx,
   type Bracket, type BuiltDeck, type OwnedCard, type TagIndex,
@@ -50,7 +52,7 @@ export async function buildDeckWithAi(
   commander: Card,
   tags: TagIndex,
   settings: AiSettings,
-  opts: { signal?: AbortSignal; assumeBasics?: boolean; seed?: Card; bracket?: Bracket } = {},
+  opts: { signal?: AbortSignal; assumeBasics?: boolean; seed?: Card; bracket?: Bracket; themeId?: string } = {},
 ): Promise<AiDeck> {
   const assumeBasics = opts.assumeBasics ?? true;
   const seed = opts.seed;
@@ -60,18 +62,24 @@ export async function buildDeckWithAi(
   // ogni carta fuori bracket che sceglie e' uno slot del nucleo sprecato,
   // perche' il costruttore la scarterebbe comunque.
   const ctx = synergyCtx(tags, commander);
+  const theme = THEMES.find(candidate => candidate.id === opts.themeId);
+  const themeBonus = theme && opts.bracket !== undefined
+    ? themeSupportBonus([commander, ...all], card => commanderThemeEvidence(card, theme)) : undefined;
+  const rank = (c: Card) => cardScore(ctx, c) + (themeBonus?.(c) ?? 0)
+    + (themeBonus && c.o === seed?.o ? 2 : 0);
   const pool = opts.bracket === undefined
     ? all
-    : filterForBracket(all, tags, opts.bracket, (c) => cardScore(ctx, c), [commander]).kept;
-  const entries = selectPool(pool, commander, tags, settings.poolSize, seed);
+    : filterForBracket(all, tags, opts.bracket, rank, [commander]).kept;
+  const entries = selectPool(pool, commander, tags, settings.poolSize, seed, theme);
 
-  const { system, user } = buildPrompt(commander, entries, settings.coreSize, seed, opts.bracket);
+  const { system, user } = buildPrompt(commander, entries, settings.coreSize, seed, opts.bracket, theme);
   const raw = await generateCore(settings, { system, user, signal: opts.signal });
   const core = parseCore(raw, entries, settings.coreSize, commander);
 
   const deck = buildCommanderDeck(owned, commander, tags, {
     assumeBasics,
     bracket: opts.bracket,
+    themeId: theme?.id,
     // La carta di partenza la fissa l'app, non il modello: l'utente l'ha
     // scelta, e un modello distratto non deve poterla lasciare fuori.
     pinned: seed ? [seed.o, ...core.ids] : core.ids,

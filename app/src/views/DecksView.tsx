@@ -2,21 +2,24 @@ import { useProfiles } from '../profiles';
 import ManaText from '../ManaText';
 import ActionDialog from '../ActionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BY_ID, CARDS, CARD_TAGS, TAGS, cardById, db } from '../db';
+import { BY_ID, CARDS, CARD_TAGS, TAGS, cardById, db, tagsOf } from '../db';
+import { createCardSearch } from '../card-search';
 import { deleteDeck, rehydrate, renameDeck, saveDeck, updateDeck, defaultDeckName } from '../decks-store';
 import {
   BRACKETS, BRACKET_RULES, CATEGORY_LABEL, COMBO_CAVEAT, ROLES, TagIndex, buildCommanderDeck,
   commandersForCard, deckTotal, isBasicLand, isCommander, poolFor, rankCommanders,
-  ARCHETYPES, ARCHETYPE_BY_KEY, classifyCommander, commanderFitFor, goldfish,
+  ARCHETYPES, classifyCommander, commanderFitFor, goldfish,
   type ArchetypeKey, type ArchetypeVerdict, type GoldfishReport,
   type Bracket, type BracketCategory, type BuiltDeck, type CommanderOption,
   type OwnedCard, type Role, type ScorePart,
 } from '../engine';
+import { SECTION_NAMES, THEMES } from '../engine/cube';
+import { commanderThemeEvidence } from '../engine/theme';
 import { aiEnabled, buildDeckWithAi, loadAiSettings, type AiPlan, type AiSettings } from '../ai';
 import {
   addCard, alternativesFor, replaceCard, restat, type Alternative,
 } from '../deck-edit';
-import { colorsOf, imageUrl, type Card, type SavedDeck } from '../types';
+import { COLORS, colorsOf, imageUrl, type Card, type SavedDeck } from '../types';
 import { countByType, countByTribe } from '../card-facets';
 import { useNavigation } from '../navigation';
 import { liveQuery } from 'dexie';
@@ -49,8 +52,8 @@ const PAGE = 12;
 const SHORT_PAGE = 6;
 /** Quanti comandanti in testa alla classifica come carte grandi da sfogliare. */
 const CAROUSEL = 8;
-/** Quante tipologie mostrare prima di chiedere «mostrale tutte». */
-const ARCH_CHIPS = 6;
+const COLOR_IDENTITIES = Array.from({ length: 1 << COLORS.length }, (_, mask) => ({ mask, colors: colorsOf(mask) }))
+  .sort((a, b) => a.colors.length - b.colors.length || a.mask - b.mask);
 
 /** Il pulsante «mostra altri», identico ovunque si allunghi una lista. */
 function MoreButton({ left, step, onMore }: { left: number; step: number; onMore: () => void }) {
@@ -441,6 +444,7 @@ function viewSaved(saved: SavedDeck, tagIndex: TagIndex): BuiltDeck | null {
   return restat({
     commander: r.commander, spells: r.spells, lands: r.lands, basics: r.basics, keep,
     bracketTarget: saved.bracket,
+    themeId: saved.themeId,
   }, tagIndex);
 }
 
@@ -480,6 +484,11 @@ export function LinkedDeckView({ saved, onBack, onDirtyChange, onSaved }: { save
 }
 
 export default function DecksView({ visible = true }: { visible?: boolean }) {
+  const { active } = useProfiles();
+  return <ProfileDecksView key={active} visible={visible} />;
+}
+
+function ProfileDecksView({ visible }: { visible: boolean }) {
   const { navigate, openDeck, openCard } = useNavigation();
   const { owned, loading: inventoryLoading, error: inventoryError } = useDeckInventory();
   const { decks: savedDecks, loading: decksLoading, error: decksError } = useSavedDecks();
@@ -511,14 +520,10 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   const [shown, setShown] = useState(PAGE);
   /** Lo stesso, per l'elenco dei comandanti a cui mancano ancora carte. */
   const [shownShort, setShownShort] = useState(SHORT_PAGE);
-  /** La tipologia di mazzo scelta, o null per «tutte». */
+  const [identityMask, setIdentityMask] = useState<number | null>(null);
   const [archetype, setArchetype] = useState<ArchetypeKey | null>(null);
-  /**
-   * Le tipologie sono diciannove: tutte insieme riempiono dieci righe su un
-   * telefono e seppelliscono la lista dei mazzi. Se ne mostrano le piu'
-   * numerose, il resto a richiesta.
-   */
-  const [allArchetypes, setAllArchetypes] = useState(false);
+  const [themeId, setThemeId] = useState('');
+  const theme = THEMES.find(candidate => candidate.id === themeId);
   /**
    * La creazione guidata: prima il comandante, poi il bracket. Null e' la
    * schermata dei mazzi salvati. Lo stato resta mentre si guarda il mazzo
@@ -544,8 +549,8 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   );
 
   /**
-   * L'archetipo di ogni comandante, calcolato una volta sola. Serve sia ai
-   * distintivi sulle schede sia al filtro, e ricalcolarlo a ogni render con
+   * L'archetipo di ogni comandante, calcolato una volta sola. Serve ai
+   * distintivi sulle schede: ricalcolarlo a ogni render con
    * qualche centinaio di comandanti si sentirebbe.
    */
   const verdicts = useMemo(() => {
@@ -554,38 +559,50 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
     return map;
   }, [allOptions, tagIndex]);
 
-  /**
-   * Le tipologie che esistono davvero in questa collezione, con quanti
-   * comandanti le reggono. Mostrare un filtro che non seleziona nulla e' un
-   * vicolo cieco: si offrono solo quelli che hanno almeno un candidato.
-   */
-  const availableArchetypes = useMemo(() => {
-    const tally = new Map<ArchetypeKey, number>();
-    let withTribe = 0;
-    for (const o of allOptions) {
-      const v = verdicts.get(o.commander.o);
-      if (!v) continue;
-      for (const m of v.matches) tally.set(m.key, (tally.get(m.key) ?? 0) + 1);
-      if (v.tribe) withTribe++;
-    }
-    const rows = ARCHETYPES
-      .filter((a) => a.key !== 'tribal' && (tally.get(a.key) ?? 0) > 0)
-      .map((a) => ({ key: a.key, label: a.label, blurb: a.blurb, count: tally.get(a.key)! }))
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-    if (withTribe > 0) {
-      const t = ARCHETYPE_BY_KEY.get('tribal')!;
-      rows.push({ key: 'tribal', label: t.label, blurb: t.blurb, count: withTribe });
-    }
-    return rows;
-  }, [allOptions, verdicts]);
+  const identityOptions = useMemo(
+    () => identityMask === null ? allOptions : allOptions.filter(o => o.commander.i === identityMask),
+    [allOptions, identityMask],
+  );
 
-  /** Un comandante rientra nella tipologia scelta? */
-  const inArchetype = useCallback((option: CommanderOption): boolean => {
-    if (!archetype) return true;
-    const v = verdicts.get(option.commander.o);
-    if (!v) return false;
-    return archetype === 'tribal' ? v.tribe !== null : v.matches.some((m) => m.key === archetype);
-  }, [archetype, verdicts]);
+  const themeBoost = useMemo(() => {
+    const boosts = new Map<string, number>();
+    if (theme) {
+      for (const { commander } of identityOptions) {
+        const { enable, payoff } = commanderThemeEvidence(commander, theme);
+        boosts.set(commander.o, Number(enable) * .02 + Number(payoff) * .03);
+      }
+    }
+    return (option: CommanderOption) => boosts.get(option.commander.o) ?? 0;
+  }, [theme, identityOptions]);
+
+  const optionsByArchetype = useMemo(() => {
+    const matches = new Map<ArchetypeKey, CommanderOption[]>();
+    for (const option of identityOptions) {
+      const verdict = verdicts.get(option.commander.o);
+      if (!verdict) continue;
+      const keys = new Set(verdict.matches.map(match => match.key));
+      if (verdict.tribe) keys.add('tribal');
+      else keys.delete('tribal');
+      for (const key of keys) {
+        const options = matches.get(key) ?? [];
+        options.push(option);
+        matches.set(key, options);
+      }
+    }
+    return matches;
+  }, [identityOptions, verdicts]);
+
+  const filteredOptions = useMemo(() => {
+    if (!archetype) return theme
+      ? [...identityOptions].sort((a, b) =>
+          b.score + themeBoost(b) - (a.score + themeBoost(a)))
+      : identityOptions;
+    return (optionsByArchetype.get(archetype) ?? [])
+      .map(option => ({ option, fit: commanderFitFor(tagIndex, option.commander, archetype) }))
+      .sort((a, b) => b.fit - a.fit
+        || b.option.score + themeBoost(b.option) - (a.option.score + themeBoost(a.option)))
+      .map(entry => entry.option);
+  }, [archetype, identityOptions, optionsByArchetype, tagIndex, theme, themeBoost]);
 
   /**
    * Ricerca su tutta la collezione, non sui soli comandanti: chi parte da una
@@ -593,26 +610,34 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
    * regge e' esattamente il lavoro che sta chiedendo all'app.
    */
   const cardMatches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
+    if (!query.trim()) return [];
+    const search = createCardSearch(query, tagsOf);
     return owned
-      .map((o) => o.card)
-      .filter((c) => !isBasicLand(c) && `${c.n} ${c.it ?? ''}`.toLowerCase().includes(q))
-      .sort((a, b) => (a.e ?? 1e9) - (b.e ?? 1e9))
-      .slice(0, 20);
+      .filter(({ card }) => !isBasicLand(card))
+      .map(({ card }) => ({ card, match: search(card) }))
+      .filter(({ match }) => match > 0)
+      .sort((a, b) => b.match - a.match || (a.card.e ?? 1e9) - (b.card.e ?? 1e9))
+      .slice(0, 20)
+      .map(({ card }) => card);
   }, [query, owned]);
 
   /** La carta scelta e' essa stessa un comandante possibile? */
   const seedAsCommander = useMemo(
-    () => (seed ? allOptions.find((o) => o.commander.o === seed.o) ?? null : null),
-    [seed, allOptions],
+    () => (seed ? identityOptions.find(o => o.commander.o === seed.o) ?? null : null),
+    [seed, identityOptions],
   );
 
   /** Chi puo' giocarla, ordinato per quanto la sfrutta. */
-  const starts = useMemo(
-    () => (seed ? commandersForCard(owned, seed, tagIndex, { limit: 8, assumeBasics: true }) : []),
+  const seedOptions = useMemo(
+    () => seed ? commandersForCard(owned, seed, tagIndex, { assumeBasics: true }) : [],
     [seed, owned, tagIndex],
   );
+  const starts = useMemo(() => {
+    const eligible = seedOptions.filter(({ option }) => identityMask === null || option.commander.i === identityMask);
+    const score = ({ option, fit }: typeof eligible[number]) => 0.6 * fit + 0.4 * option.score + themeBoost(option);
+    if (theme) eligible.sort((a, b) => Number(b.option.buildable) - Number(a.option.buildable) || score(b) - score(a));
+    return eligible.slice(0, 8);
+  }, [seedOptions, identityMask, theme, themeBoost]);
 
   /**
    * Costruzione con l'assistente. Il mazzo che ne esce e' un mazzo normale:
@@ -625,7 +650,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
     setPlan(null);
     try {
       const res = await buildDeckWithAi(owned, opt.commander, tagIndex, ai, {
-        assumeBasics: true, seed: from ?? undefined, bracket,
+        assumeBasics: true, seed: from ?? undefined, bracket, themeId: theme?.id,
       });
       setPlan(res.plan);
       setBuiltFrom(from ?? null);
@@ -635,7 +660,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
     } finally {
       setAsking(null);
     }
-  }, [ai, owned, tagIndex, bracket]);
+  }, [ai, owned, tagIndex, bracket, theme]);
 
   const build = useCallback((opt: CommanderOption, from?: Card | null) => {
     setBuilding(true);
@@ -649,6 +674,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
         setDeck(buildCommanderDeck(owned, opt.commander, tagIndex, {
           assumeBasics: true,
           bracket,
+          themeId: theme?.id,
           // La carta di partenza vale anche senza AI: chi la sceglie vuole
           // quella carta in mazzo, non un consiglio su di essa.
           pinned: from ? [from.o] : undefined,
@@ -659,7 +685,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
         setBuilding(false);
       }
     }, 20);
-  }, [owned, tagIndex, bracket]);
+  }, [owned, tagIndex, bracket, theme]);
 
   if (deck) return (
     <DeckDetail manual={manual} deck={deck} plan={plan} owned={owned} tagIndex={tagIndex} seed={builtFrom}
@@ -695,20 +721,8 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   // dividendo dopo, una collezione con dodici comandanti gia' costruibili non
   // mostrerebbe mai quelli a cui mancano poche carte -- che sono proprio
   // l'informazione utile per capire cosa comprare.
-  // Con un filtro attivo l'ordine cambia: chi cerca "Voltron" vuole i
-  // comandanti piu' Voltron in cima, non i piu' compatibili in assoluto.
-  const filtered = archetype
-    ? allOptions
-        .filter(inArchetype)
-        .map((o) => ({ o, fit: commanderFitFor(tagIndex, o.commander, archetype) }))
-        .sort((a, b) =>
-          Number(b.o.buildable) - Number(a.o.buildable)
-          || b.fit - a.fit
-          || b.o.score - a.o.score)
-        .map((x) => x.o)
-    : allOptions;
-  const allReady = filtered.filter((o) => o.buildable);
-  const allShort = filtered.filter((o) => !o.buildable);
+  const allReady = filteredOptions.filter(o => o.buildable);
+  const allShort = filteredOptions.filter(o => !o.buildable);
   const ready = allReady.slice(0, shown);
   const short = allShort.slice(0, shownShort);
   const best = allOptions[0]?.score;
@@ -716,6 +730,15 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
   const pick = (option: CommanderOption, from: Card | null = null) => {
     setPicked({ option, from });
     setBuildError(null);
+  };
+  const clearPick = () => {
+    setPicked(null);
+    setBuildError(null);
+  };
+  const changeStartMode = (mode: 'commander' | 'card') => {
+    if (startMode === mode) return;
+    setStartMode(mode);
+    clearPick();
   };
   const isPicked = (option: CommanderOption) => picked?.option.commander.o === option.commander.o;
   const pickedName = picked ? picked.option.commander.it || picked.option.commander.n : null;
@@ -731,6 +754,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
           <span className="meta">
             <span className="nm">{pickedName}</span>
             <span className="tl"><Pips mask={c.i} /> {picked.option.poolSize} carte tue · punteggio {Math.round(picked.option.score * 100)}</span>
+            <span className="tl">Strategia · {theme?.label ?? 'Automatica'}</span>
             {picked.from && <span className="tl seedline">fissata nel mazzo: {picked.from.it || picked.from.n}</span>}
           </span>
           <span className="change">Cambia</span>
@@ -780,59 +804,85 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
     <div className="decks wizard">
       <WizardHeader step={1} onBack={() => setWizard(null)} />
       <div className="seg wide" role="group" aria-label="Come vuoi partire">
-        <button type="button" aria-pressed={startMode === 'commander'} onClick={() => setStartMode('commander')}>Da un comandante</button>
-        <button type="button" aria-pressed={startMode === 'card'} onClick={() => setStartMode('card')}>Da una carta</button>
+        <button type="button" aria-pressed={startMode === 'commander'} onClick={() => changeStartMode('commander')}>Da un comandante</button>
+        <button type="button" aria-pressed={startMode === 'card'} onClick={() => changeStartMode('card')}>Da una carta</button>
+      </div>
+
+      <div className="wizard-filters">
+        <label>
+          <span>Identità di colore esatta</span>
+          <select value={identityMask ?? ''} onChange={event => {
+            const value = event.target.value;
+            setIdentityMask(value === '' ? null : Number(value));
+            setArchetype(null);
+            setShown(PAGE);
+            setShownShort(SHORT_PAGE);
+            clearPick();
+          }}>
+            <option value="">Qualsiasi identità</option>
+            {COLOR_IDENTITIES.map(({ mask, colors }) => (
+              <option key={mask} value={mask}>
+                {colors.length === 0 ? 'Incolore' : colors.length === 1
+                  ? `${SECTION_NAMES[colors[0]]} (${colors[0]})` : colors.join('')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Strategia del mazzo</span>
+          <select value={themeId} onChange={event => { setThemeId(event.target.value); setBuildError(null); }}
+            aria-describedby="wizard-strategy-description">
+            <option value="">Automatica</option>
+            {THEMES.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
+          </select>
+        </label>
+        <p className="hint" id="wizard-strategy-description">
+          {theme ? theme.description : 'Il motore segue le sinergie del comandante. Puoi scegliere una strategia diversa.'}
+        </p>
       </div>
 
       {startMode === 'commander' && <>
-        {availableArchetypes.length > 1 && (
-          <>
-            <div className="sechead">
-              <span>Tipologia di mazzo</span>
-              <em>{archetype ? ARCHETYPE_BY_KEY.get(archetype)?.label : 'tutte'}</em>
-            </div>
-            <div className="brackets archrow" role="radiogroup" aria-label="Tipologia di mazzo">
-              <button type="button" role="radio" aria-checked={archetype === null}
-                className={`chip${archetype === null ? ' on' : ''}`}
-                onClick={() => { setArchetype(null); setShown(PAGE); setShownShort(SHORT_PAGE); }}>
-                Tutte
-              </button>
-              {/* La scelta corrente resta sempre visibile anche quando cade
-                  fuori dal taglio: sparirebbe proprio il chip attivo. */}
-              {availableArchetypes
-                .filter((a, i) => allArchetypes || i < ARCH_CHIPS || a.key === archetype)
-                .map((a) => (
-                  <button key={a.key} type="button" role="radio" aria-checked={a.key === archetype}
-                    className={`chip${a.key === archetype ? ' on' : ''}`} title={a.blurb}
-                    onClick={() => {
-                      // Cambiando filtro si riparte dal primo blocco: restare a
-                      // "48 mostrati" su una lista che ora ne ha 9 confonderebbe.
-                      setArchetype(a.key === archetype ? null : a.key);
-                      setShown(PAGE); setShownShort(SHORT_PAGE);
-                    }}>
-                    {a.label} <b>{a.count}</b>
-                  </button>
+        {optionsByArchetype.size > 0 && (
+          <details className="wizard-archetypes">
+            <summary>
+              Filtra per archetipo del comandante
+              {archetype && ` · ${ARCHETYPES.find(candidate => candidate.key === archetype)?.label}`}
+            </summary>
+            <label>
+              <span>Archetipo del comandante</span>
+              <select value={archetype ?? ''} onChange={event => {
+                const value = ARCHETYPES.find(candidate => candidate.key === event.target.value);
+                setArchetype(value?.key ?? null);
+                setShown(PAGE);
+                setShownShort(SHORT_PAGE);
+                clearPick();
+              }}>
+                <option value="">Qualsiasi archetipo</option>
+                {ARCHETYPES.filter(candidate => optionsByArchetype.has(candidate.key)).map(candidate => (
+                  <option key={candidate.key} value={candidate.key}>
+                    {candidate.label} ({optionsByArchetype.get(candidate.key)?.length})
+                  </option>
                 ))}
-              {availableArchetypes.length > ARCH_CHIPS && (
-                <button type="button" className="chip ghosty"
-                  aria-expanded={allArchetypes}
-                  onClick={() => setAllArchetypes((v) => !v)}>
-                  {allArchetypes
-                    ? 'mostra meno'
-                    : `+${availableArchetypes.length - ARCH_CHIPS} altre`}
-                </button>
-              )}
-            </div>
-            {archetype && <p className="hint">{ARCHETYPE_BY_KEY.get(archetype)?.blurb} I comandanti sono ordinati da chi lo fa meglio.</p>}
-          </>
+              </select>
+            </label>
+            {archetype && <p className="hint">{ARCHETYPES.find(candidate => candidate.key === archetype)?.blurb}</p>}
+          </details>
         )}
 
         {!allOptions.length && (
           <p className="hint">Nessuna creatura leggendaria nella collezione: senza comandante non si costruisce.</p>
         )}
 
+        {allOptions.length > 0 && identityOptions.length === 0 && (
+          <p className="hint">Nessun comandante della collezione ha questa identità di colore.</p>
+        )}
+
+        {identityOptions.length > 0 && filteredOptions.length === 0 && (
+          <p className="hint">Nessun comandante della collezione corrisponde a questo archetipo.</p>
+        )}
+
         {ready.length > 0 && <>
-          <div className="sechead"><span>Pronti con terre base</span><em>{allReady.length} · per compatibilità</em></div>
+          <div className="sechead"><span>Pronti con terre base</span><em>{allReady.length}{theme ? ' · per compatibilità e strategia' : ' · per compatibilità'}</em></div>
           {/* I primi in classifica come carte grandi: il comandante si riconosce
               dall'illustrazione. Il dettaglio del punteggio sta sotto, per quello scelto. */}
           <div className="cmd-carousel" role="radiogroup" aria-label="Comandanti consigliati">
@@ -887,8 +937,8 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
         <div className="cmdsearch">
           <label htmlFor="cmdq">Parti da una carta</label>
           <input id="cmdq" type="search" value={query} spellCheck={false}
-            placeholder="comandante, combo, qualsiasi carta tua"
-            onChange={(e) => { setQuery(e.target.value); setSeed(null) }} />
+            placeholder="Nome o effetto, es. creare pedine"
+            onChange={(e) => { setQuery(e.target.value); setSeed(null); clearPick() }} />
         </div>
         {!query.trim() && !seed && <p className="hint">Una combo, una bomba, qualsiasi carta: la carta scelta viene fissata nel mazzo e il motore costruisce il resto attorno.</p>}
 
@@ -902,14 +952,13 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
             </div>
             {!cardMatches.length && (
               <p className="hint">
-                Nessuna carta con questo nome nella collezione. Qui si cerca solo fra le
-                carte che possiedi: scansionala e torna.
+                Nessuna carta trovata nella tua collezione. Prova un altro nome o effetto.
               </p>
             )}
             <ul className="cardhits">
               {cardMatches.map((c) => (
                 <li key={c.o}>
-                  <button onClick={() => setSeed(c)}>
+                  <button onClick={() => { setSeed(c); clearPick(); }}>
                     <img src={imageUrl(c)} alt="" loading="lazy" />
                     <span className="meta">
                       <span className="nm">{c.it || c.n}</span>
@@ -931,7 +980,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
                 <span className="nm">{seed.it || seed.n}</span>
                 <span className="tl">Fissata nel mazzo: il motore costruisce il resto attorno.</span>
               </div>
-              <button className="clear" aria-label="cambia carta" onClick={() => setSeed(null)}>×</button>
+              <button className="clear" aria-label="cambia carta" onClick={() => { setSeed(null); clearPick(); }}>×</button>
             </div>
 
             {seedAsCommander && (
@@ -947,10 +996,11 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
               <span>{seedAsCommander ? 'Oppure in un mazzo di' : 'Chi la comanda meglio'}</span>
               <em>{starts.length ? `${starts.length} propost${starts.length === 1 ? 'a' : 'e'}` : 'nessuna'}</em>
             </div>
-            {!starts.length && (
+            {!starts.length && !seedAsCommander && (
               <p className="hint">
-                Nessun comandante della collezione puo giocarla: servirebbe qualcuno la cui
-                identita di colore contenga la sua.
+                {identityMask === null
+                  ? 'Nessun comandante della collezione ha un’identità di colore compatibile con questa carta.'
+                  : 'Nessun comandante con l’identità scelta può giocare questa carta.'}
               </p>
             )}
             {starts.map(({ option, fit }, i) => (
@@ -980,7 +1030,7 @@ export default function DecksView({ visible = true }: { visible?: boolean }) {
       <div className="deck-start">
         {allOptions.length > 0 && <button className="cta create-deck" onClick={() => { setWizard('commander'); setBuildError(null); }}>
           <span>Nuovo mazzo dalla collezione</span>
-          <small>Scegli comandante e bracket, il motore costruisce 100 carte</small>
+          <small>Scegli comandante, strategia e bracket</small>
         </button>}
         <button className="cta ghost" onClick={() => setCreating(true)}>Crea a mano dal catalogo</button>
       </div>
@@ -1334,6 +1384,7 @@ function DeckDetail({ deck: built, plan, seed, owned, tagIndex, onBack, savedNam
         <div><b className={total === 100 ? 'ok' : 'bad'}>{total}</b><span>su 100</span></div>
       </div>
       <p className="tl deck-sub">Commander{deck.poolSize > 0 ? ` · ${deck.poolSize} carte disponibili` : identity ? ' · Mazzo salvato' : ' · Costruzione manuale'}
+        {deck.themeId && <span> · Strategia {THEMES.find(theme => theme.id === deck.themeId)?.label ?? deck.themeId}</span>}
         {seed && <span className="seedline"> · costruito attorno a {seed.it || seed.n}</span>}
         {incomplete && <span className="bad"> · lista incompleta: {total}/100</span>}</p>
 

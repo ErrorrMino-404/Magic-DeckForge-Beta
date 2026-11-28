@@ -1,5 +1,6 @@
 import ManaText from './ManaText';
 import CardPrices from './CardPrices';
+import CardSynergies from './CardSynergies';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { db, getTagIndex } from './db';
@@ -31,10 +32,12 @@ interface Props {
   required?: number;
   inCollection?: boolean;
   onBack?: () => void;
+  backLabel?: string;
   onClose: () => void;
+  onOpenRelated: (card: Card) => void;
 }
 
-export default function CardSheet({ card, required, inCollection, onBack, onClose }: Props) {
+export default function CardSheet({ card, required, inCollection, onBack, backLabel, onClose, onOpenRelated }: Props) {
   const { active, profiles } = useProfiles();
   const { openDeck, openCollection } = useNavigation();
   const { decks, error, loading } = useSavedDecks();
@@ -124,7 +127,7 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
           <span>{TYPE_LABEL[primaryType(card)]}</span>
           <button ref={closeButton} className="close" onClick={onClose} aria-label="Chiudi scheda carta">✕</button>
         </div>
-        {onBack && <button className="context-back" onClick={onBack}>← Torna alla schermata precedente</button>}
+        {onBack && <button className="context-back" onClick={onBack}>← {backLabel ?? 'Torna alla schermata precedente'}</button>}
 
         <div className="csbody">
           <figure className="cs-hero">
@@ -199,6 +202,8 @@ export default function CardSheet({ card, required, inCollection, onBack, onClos
                 {tribes.map((t) => <span key={t} className="chip static tribe">{t}</span>)}
               </div>
             </>}
+
+            <CardSynergies card={card} profileId={active} onOpen={onOpenRelated} />
 
             <h4 className="cs-h">Legalità</h4>
             <ul className="legality" aria-label="Legalità nei formati">

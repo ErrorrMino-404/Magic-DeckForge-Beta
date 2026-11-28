@@ -62,18 +62,21 @@ async function main() {
   await db.open();
   const saved = await saveDeck(deck, 'Manual draft');
   assert.equal(await db.owned.count(), 0, 'Building from the catalog does not add cards to the collection');
-  const edited = addManualCard(deck, rats, tags);
+  const edited = addManualCard({ ...deck, themeId: 'sacrifice' }, rats, tags);
   const updated = await updateDeck(edited, 'My Commander deck', saved);
   assert.equal(await db.decks.count(), 1, 'Save changes updates the original deck');
   assert.equal(updated.id, saved.id);
   assert.equal(updated.createdAt, saved.createdAt);
   assert.ok(updated.updatedAt > saved.updatedAt);
   assert.equal(updated.spells.length, 2);
+  assert.equal(updated.themeId, 'sacrifice', 'Editing and saving preserves the chosen theme');
   assert.equal(decksForCard(await db.decks.toArray(), rats).length, 1);
   const hydrated = rehydrate(updated, new Map([commander, spell, land, rats].map(card => [card.o, card])));
   assert.equal(hydrated.total, deckTotal(edited));
   assert.deepEqual(hydrated.missing, []);
-  assert.equal(validateBackup({ version: 2, exportedAt: Date.now(), owned: [], decks: [updated] }).ok, true);
+  const backedUp = validateBackup({ version: 2, exportedAt: Date.now(), owned: [], decks: [updated] });
+  assert.ok(backedUp.ok);
+  assert.equal(backedUp.backup.decks[0].themeId, 'sacrifice');
   assert.equal(validateBackup({ version: 2, exportedAt: 0, owned: [], decks: [{ ...updated,
     basics: Array.from({ length: 11 }, (_, index) => ({ name: `Basic ${index}`, color: 'W', count: 1 })),
   }] }).ok, true, 'All normal/snow basic land variants fit in a backup');

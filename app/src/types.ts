@@ -71,6 +71,7 @@ export interface SavedBasic { name: string; color: string; count: number }
  * mazzo salvato deve rifletterlo, non congelare una fotografia stantia.
  */
 export interface SavedDeck {
+  themeId?: string;
   id: string;
   name: string;
   format: 'commander';

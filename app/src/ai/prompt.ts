@@ -1,5 +1,7 @@
 import type { Card } from '../types';
 import { colorsOf } from '../types';
+import type { Theme } from '../engine/cube';
+import { commanderThemeEvidence } from '../engine/theme';
 import {
   BRACKET_RULES, cardScore, synergy, synergyCtx, tribeOf, isLandCard,
   type Bracket, type TagIndex,
@@ -55,6 +57,7 @@ export function selectPool(
   tags: TagIndex,
   limit: number,
   seed?: Card,
+  theme?: Theme,
 ): PoolEntry[] {
   const ctx = synergyCtx(tags, commander);
   const eligible = [...new Map(pool.filter((c) => !isLandCard(c) && c.o !== commander.o)
@@ -66,9 +69,23 @@ export function selectPool(
   const cap = Math.max(0, Math.floor(limit));
   // La carta di partenza entra per prima, qualunque punteggio abbia: chiedere
   // di costruirci attorno senza mandarla sarebbe una domanda senza senso.
-  if (seed && !isLandCard(seed) && seed.o !== commander.o) selected.set(seed.o, seed);
+  if (seed && cap && eligible.some(c => c.o === seed.o)) selected.set(seed.o, seed);
+  if (theme) {
+    // Within the prompt budget reserve examples of both halves of the chosen plan.
+    const signals = ranked.map(card => ({ card, signal: commanderThemeEvidence(card, theme) }));
+    const quota = Math.ceil(cap / 4);
+    for (const role of ['enable', 'payoff'] as const) {
+      for (const { card } of signals.filter(entry => entry.signal[role]).slice(0, quota)) {
+        if (selected.size >= cap) break;
+        selected.set(card.o, card);
+      }
+    }
+  }
   // Reserve half the budget for synergy, independent of popularity.
-  for (const c of thematic.slice(0, Math.floor(cap / 2))) selected.set(c.o, c);
+  for (const c of thematic.slice(0, Math.floor(cap / 2))) {
+    if (selected.size >= cap) break;
+    selected.set(c.o, c);
+  }
   for (const c of ranked) {
     if (selected.size >= cap) break;
     selected.set(c.o, c);
@@ -230,12 +247,15 @@ export function buildPrompt(
   coreSize: number,
   seed?: Card,
   bracket?: Bracket,
+  theme?: Theme,
 ): { system: string; user: string } {
   const start = seed ? seedBlock(seed, entries) : '';
   const level = bracket !== undefined ? bracketBlock(bracket) : '';
   return {
     system: instructions(coreSize),
-    user: `${commanderBlock(commander)}\n${level}\n${start}\n\nCARTE DISPONIBILI (${entries.length}):\n${poolBlock(entries)}`,
+    user: [commanderBlock(commander), level, start,
+      theme && `Tema scelto: ${theme.label}. ${theme.description} Scegli carte complementari e spiega come interagiscono. Se manca supporto, indicalo nelle avvertenze.`,
+      `CARTE DISPONIBILI (${entries.length}):\n${poolBlock(entries)}`].filter(Boolean).join('\n\n'),
   };
 }
 

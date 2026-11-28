@@ -38,6 +38,7 @@ export function toSaved(deck: BuiltDeck, name: string, now = Date.now(), id = ne
     lands: deck.lands.map((c) => c.o),
     basics: deck.basics.map((b) => ({ name: b.name, color: b.color, count: b.count })),
     bracket: deck.bracket.target,
+    ...(deck.themeId ? { themeId: deck.themeId } : {}),
     createdAt: now,
     updatedAt: now,
   };

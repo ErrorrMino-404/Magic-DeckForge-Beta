@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BY_ID, db } from '../db';
+import { BY_ID, db, tagsOf } from '../db';
+import { createCardSearch } from '../card-search';
 import { useProfiles } from '../profiles';
-import type { Cube, Owned } from '../types';
+import type { Card, Cube, Owned } from '../types';
 import { PAIRS, THEMES, DEFAULT_QUOTAS, SECTIONS, SECTION_NAMES, analyzePair, counts, evidence, poolFrom, section, suggestArchetypes } from '../engine/cube';
 import { useNavigation } from '../navigation';
 import { liveQuery } from 'dexie';
@@ -55,8 +56,14 @@ export default function CubeView() {
   const missing = cube.cards.filter(id => !pool.has(id));
   const excess = SECTIONS.filter(s => totals[s] > cube.quotas[s]);
   const currentIds = new Set(cube.cards);
-  const visible = cube.cards.filter(id => { const card = BY_ID.get(id); return (!query || (card?.n + ' ' + card?.it).toLowerCase().includes(query.toLowerCase())) && (filter === 'all' || (card && section(card) === filter)); });
-  const additions = cards.filter(c => !currentIds.has(c.o) && !cube.excluded.includes(c.o) && (!query || `${c.n} ${c.it}`.toLowerCase().includes(query.toLowerCase())) && (filter === 'all' || section(c) === filter)).slice(0, 24);
+  const matchesSearch = useMemo(() => createCardSearch(query, tagsOf), [query]);
+  const matchesFilters = (card: Card) =>
+    (filter === 'all' || section(card) === filter) && matchesSearch(card);
+  const visible = cube.cards.filter(id => {
+    const card = BY_ID.get(id);
+    return card ? matchesFilters(card) : filter === 'all' && !query.trim();
+  });
+  const additions = cards.filter(c => !currentIds.has(c.o) && !cube.excluded.includes(c.o) && matchesFilters(c)).slice(0, 24);
   const curve = Array.from({ length: 7 }, (_, n) => selected.filter(c => section(c) !== 'L' && Math.min(6, Math.floor(c.v)) === n).length);
   const save = async () => { setBusy(true); setError(''); try { if (!cube.name.trim()) throw new Error('Inserisci il nome del cubo.'); const value = { ...cube, name: cube.name.trim(), updatedAt: Date.now() }; await db.cubes.put(value); setCube(value); setSaved(await db.cubes.orderBy('updatedAt').reverse().toArray()); setDirty(false); setMessage('Cubo salvato su questo dispositivo.'); } catch(e) { setError(String(e)); } finally { setBusy(false); } };
   const generate = () => {
@@ -94,7 +101,7 @@ export default function CubeView() {
         {missing.length > 0 && <p className="err">{missing.length} carte non più disponibili nelle collezioni selezionate. Restano nella lista finché non le rimuovi o rigeneri i posti liberi.</p>}
         <div className="cube-analysis"><div><h3>Curva di mana</h3><div className="mana-curve">{curve.map((n, i) => <div key={i}><span>{n}</span><i style={{ height: `${Math.max(3, n / Math.max(1, ...curve) * 80)}px` }} /><small>{i === 6 ? '6+' : i}</small></div>)}</div></div><div><h3>Copertura nel cubo</h3>{PAIRS.map(p => { const theme = THEMES.find(t => t.id === cube.archetypes[p.id]); const n = theme ? selected.filter(c => section(c) !== 'L' && (c.c & ~p.mask) === 0 && (evidence(c, theme).enable || evidence(c, theme).payoff)).length : 0; return <div className="coverage-row" key={p.id}><strong>{p.id}</strong><span>{theme?.label ?? 'Da scegliere'}</span><b>{n}</b></div>; })}</div></div>
       </section>
-      <section className="cube-panel"><div className="cube-toolbar"><input aria-label="Cerca nel cubo" placeholder="Cerca carte nel cubo o nella disponibilità…" value={query} onChange={e => setQuery(e.target.value)} /><select aria-label="Sezione del cubo" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Tutte le sezioni</option>{SECTIONS.map(s => <option key={s} value={s}>{SECTION_NAMES[s]}</option>)}</select></div>
+      <section className="cube-panel"><div className="cube-toolbar"><input aria-label="Cerca nel cubo per nome o effetto" placeholder="Cerca per nome o effetto…" value={query} onChange={e => setQuery(e.target.value)} /><select aria-label="Sezione del cubo" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Tutte le sezioni</option>{SECTIONS.map(s => <option key={s} value={s}>{SECTION_NAMES[s]}</option>)}</select></div>
         <h3>Le carte del cubo <small>({visible.length})</small></h3><p>Blocca le carte da mantenere durante la rigenerazione. Rimuovi una carta e aggiungi un’alternativa dalla disponibilità.</p>
         <div className="cube-card-list">{visible.map(id => { const c = BY_ID.get(id); const owners = pool.get(id)?.owners ?? []; const source = sourceFor(id) || ''; return <div className="cube-card-row" key={id}><button className="text-button" onClick={() => setInspect(id)}>{c?.it || c?.n || id}{c && <small><ManaText text={c.m} /> · {SECTION_NAMES[section(c)]}</small>}</button><select aria-label={`Chi porta ${c?.n ?? id}`} value={source} onChange={e => update({ sources: { ...cube.sources, [id]: e.target.value } })}>{!owners.includes(source) && <option value={source}>Non disponibile</option>}{owners.map(o => <option key={o} value={o}>{profiles.find(p => p.id === o)?.name}</option>)}</select><button className={cube.locked.includes(id) ? 'chip on' : 'chip'} aria-pressed={cube.locked.includes(id)} onClick={() => update({ locked: cube.locked.includes(id) ? cube.locked.filter(o => o !== id) : [...cube.locked, id] })}>{cube.locked.includes(id) ? 'Bloccata' : 'Blocca'}</button><button className="chip" aria-label={`Rimuovi ${c?.n ?? id}`} onClick={() => update({ cards: cube.cards.filter(o => o !== id), locked: cube.locked.filter(o => o !== id) })}>−</button><button className="chip" aria-label={`Escludi ${c?.n ?? id}`} onClick={() => update({ cards: cube.cards.filter(o => o !== id), locked: cube.locked.filter(o => o !== id), excluded: [...cube.excluded, id] })}>Escludi</button></div>; })}</div>
         {cube.excluded.length > 0 && <button className="chip" onClick={() => update({ excluded: [] })}>Riammetti {cube.excluded.length} carte escluse</button>}

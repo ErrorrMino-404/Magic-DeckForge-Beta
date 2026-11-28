@@ -7,10 +7,9 @@ Funziona offline, in italiano e in inglese, senza account e senza server.
 
 ### → [errorrmino-404.github.io/Magic-DeckForge-Beta](https://errorrmino-404.github.io/Magic-DeckForge-Beta/)
 
-| | | |
-|---|---|---|
-| ![Schermata di scansione](docs/scansione.png) | ![La collezione](docs/collezione.png) | ![Il mazzo costruito](docs/mazzo-bracket.png) |
-| Inquadra il titolo, l'OCR lo riconosce | La collezione resta sul dispositivo | Il mazzo, con il referto del bracket |
+| Collezione su telefono | Scheda della carta |
+|---|---|
+| <img src="docs/collezione.png" alt="Ricerca «pescare carte» nella collezione, con sei risultati ordinati per mana crescente" width="320"> | <img src="docs/sinergie.png" alt="Sinergie di Artista Sanguinario, con tre carte possedute e due suggerimenti dal catalogo" width="320"> |
 
 ---
 
@@ -18,8 +17,8 @@ Funziona offline, in italiano e in inglese, senza account e senza server.
 
 - **Riconosce il titolo delle carte dalla fotocamera.** OCR in italiano e in inglese, sul
   telefono. Delle 30.803 carte dell'indice, 28.671 hanno anche il nome italiano stampato.
-- **Tiene la collezione in locale**, con filtri componibili per tipo e tribù, statistiche e
-  backup esportabile in JSON.
+- **Tiene la collezione in locale**, con ricerca per nome o effetto, filtri combinabili,
+  statistiche e backup esportabile in JSON.
 - **Costruisce mazzi Commander da 100 carte** usando solo le carte possedute: sceglie il
   comandante, copre i ruoli (mana extra, pescata, rimozioni, protezione…), sistema la curva e
   calcola la base di terre. Si può anche partire da una carta e farsi dire chi la comanda.
@@ -28,10 +27,6 @@ Funziona offline, in italiano e in inglese, senza account e senza server.
   distruzione di massa delle terre, turni extra, densità di ricerca carte.
 - **Spiega le sue scelte**: copertura dei ruoli, curva, fonti di mana per colore, e cosa manca
   alla collezione per fare meglio.
-
-<p align="center">
-  <img src="docs/bracket.png" alt="Il selettore dei bracket" width="380">
-</p>
 
 I limiti di ogni bracket, quelli che il motore applica davvero:
 
@@ -59,6 +54,43 @@ l'app lo dichiara invece di far finta.
 
 Serve un iPhone con **iOS 16.4 o successivo** per la via veloce di decompressione; sotto quella
 versione l'app usa un ripiego in JavaScript e funziona lo stesso (vedi la nota tecnica in fondo).
+
+### Sfogliare la collezione
+
+La barra in basso dà accesso a **Collezione**, **Mazzi**, **Scansiona**, **Cubo** e
+**Impostazioni**. In **Collezione**, la barra di ricerca accetta il nome della carta o
+un effetto, per esempio `pescare carte` o `creare pedine`. Puoi combinare la ricerca
+con i pulsanti di colore e tipo e aprire **Altri filtri** per scegliere espansione,
+valore di mana, formato o tribù. Tocca **Statistiche** per espandere il riepilogo.
+
+I tre pulsanti di vista alternano **Griglia fitta**, **Carte grandi** e **Lista con quantità**.
+Da **Ordina per** scegli **Mana crescente**, **Mana decrescente** o **Aggiunta recente**.
+L'ordinamento per mana usa il valore di mana della carta, con il nome a parità di valore.
+
+### Cercare carte per un mazzo
+
+Per generare una lista, apri **Mazzi → Nuovo mazzo dalla collezione**. Con **Identità di colore esatta**
+puoi chiedere, per esempio, un comandante nero-rosso. Con **Strategia del mazzo** scegli il piano
+di gioco oppure lascia **Automatica**. Per **Sacrificio**, il motore cerca sia modi per sacrificare
+creature sia carte che ne premiano la morte. Scegli il comandante, premi **Avanti**, imposta il
+bracket e costruisci il mazzo. Nelle note trovi quanto la tua collezione sostiene il piano scelto.
+
+In **Mazzi**, **Parti da una carta** cerca per nome o effetto nella collezione selezionata.
+Se vuoi costruire a mano, **Crea a mano dal catalogo** apre la scelta del comandante.
+Nell'editor, **+ Aggiungi carte** apre la ricerca delle carte compatibili con quel
+comandante. In entrambi i cataloghi puoi cercare per **Nome o effetto**, filtrare per
+**Valore di mana** o **Solo carte possedute**, e ordinare per **Nome**, **Mana crescente**
+o **Mana decrescente**.
+
+### Consultare le sinergie di una carta
+
+Tocca una carta per aprire la scheda e scorri fino a **Carte in sinergia**, dopo il
+testo delle regole. L'app propone fino a cinque abbinamenti, con una breve spiegazione
+per ciascuno. Mostra prima le carte del profilo attivo, con il numero di copie, e indica
+con **Nel catalogo** quelle che non possiedi. Tocca un suggerimento per aprirne la
+scheda. Gli abbinamenti sono calcolati sul dispositivo a partire dal testo e dai tag
+strategici delle carte. Nell'esempio, **Veggente di Visceri** permette di sacrificare
+una creatura e innescare l'abilità di **Artista Sanguinario**.
 
 ## Cosa contiene questo repository
 
@@ -143,7 +175,7 @@ collezioni dei profili inclusi e aggiorna mazzi/cubi con ID coincidenti,
 preservando gli altri dati. Le chiavi API non sono esportate.
 I profili sono locali: lo scambio tra dispositivi avviene tramite file.
 
-In **Collezione → Filtri → Espansione** puoi selezionare un set presente nella
+In **Collezione → Altri filtri → Espansione** puoi selezionare un set presente nella
 collezione, con il conteggio delle copie, e combinarlo con gli altri filtri.
 Il set mostrato si riferisce alla stampa nel catalogo: le quantità possedute
 sono aggregate per `oracle_id` e non distinguono le ristampe effettive.
@@ -154,7 +186,9 @@ In **Cubo**:
    40 terre e 30 incolori, per 360 carte. Le terre base sono esterne al cubo.
 2. Confronta le proposte per le dieci coppie di colori e scegli gli archetipi.
 3. Genera una bozza, blocca le carte da conservare, escludi quelle indesiderate
-   e modifica la lista usando le carte disponibili. Salva il progetto.
+   e modifica la lista usando le carte disponibili. Cerca per nome o effetto e
+   filtra per sezione per trovare una carta nella bozza o tra quelle disponibili.
+   Salva il progetto.
 4. Esporta la lista generale o **Chi porta cosa**, con assegnazione della copia
    a una persona disponibile. Le carte mancanti sono elencate come da reperire.
 
@@ -903,5 +937,4 @@ pur funzionando in locale: il server di sviluppo imposta l'intestazione, GitHub 
 - Riconoscimento ottico: [Tesseract.js](https://tesseract.projectnaptha.com/).
 - I bracket sono la scala ufficiale di Wizards of the Coast per il formato Commander.
 
-Le schermate di questo README mostrano una collezione di prova generata a caso, non una
-collezione reale.
+Le schermate di questo README usano una collezione dimostrativa.

@@ -595,11 +595,13 @@ const baseDeck = (() => {
 
   try {
     const { deck, plan } = await buildDeckWithAi(owned, commander, tags, settings, {
-      assumeBasics: true, bracket: 2,
+      assumeBasics: true, bracket: 2, themeId: 'tokens',
     });
 
     assert.equal(sent.length, 1, 'una sola chiamata al modello');
     const prompt: string = sent[0].body.contents[0].parts[0].text;
+      assert.match(prompt, /Tema scelto: Pedine/);
+      assert.equal(deck.themeId, 'tokens');
     assert.match(prompt, /BRACKET RICHIESTO: 2 - Base/);
     // Il pool inviato e' gia' quello del bracket: le carte proibite non
     // compaiono nemmeno nell'elenco, quindi il modello non puo' sceglierle.

@@ -1,4 +1,6 @@
 import type { Card } from './types';
+import { THEMES } from './engine/cube';
+import { commanderThemeNotes } from './engine/theme';
 import {
   BRACKET_RULES, COMBO_CAVEAT, DECK_SIZE, ROLES, TagIndex, cardScore, classifyBracket,
   deckTotal, isBasicLand, isLandCard, roleTargetFor, synergyCtx,
@@ -14,6 +16,7 @@ import {
  */
 
 export interface DeckParts {
+  themeId?: string;
   commander: Card;
   spells: Card[];
   lands: Card[];
@@ -46,6 +49,8 @@ export function restat(parts: DeckParts, tags: TagIndex): BuiltDeck {
   })) as BuiltDeck['roles'];
 
   const notes = [...(parts.keep ?? [])];
+  const theme = THEMES.find(t => t.id === parts.themeId);
+  if (theme) notes.push(...commanderThemeNotes(theme, [commander, ...spells, ...lands]));
   for (const role of ROLES) {
     const { got, target } = roles[role];
     if (target && got < target) notes.push(`${role}: ${got}/${target} - sotto obiettivo`);
@@ -61,6 +66,7 @@ export function restat(parts: DeckParts, tags: TagIndex): BuiltDeck {
   }
 
   const deck: BuiltDeck = {
+    ...(theme ? { themeId: theme.id } : {}),
     commander, spells, lands, basics, roles, bracket, curve, avgMv,
     // Le fonti di mana le calcola solo il costruttore, che conosce il pool
     // intero. Dopo una modifica a mano sarebbero un numero stantio, e un

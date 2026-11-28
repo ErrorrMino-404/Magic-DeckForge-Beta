@@ -24,7 +24,7 @@ function NavIcon({ name }: { name: string }) {
 }
 
 type Location = { tab: Tab; deckId?: string; cardId?: string };
-type ReturnPoint = { location: Location; inspection: Inspection | null };
+type ReturnPoint = { location: Location; inspection: Inspection | null; cardLink: boolean };
 const locationKey = (location: Location) => location.deckId ? `deck:${location.deckId}` : `${location.tab}:${location.cardId ?? ""}`;
 
 export default function App() { return <ProfileProvider><Workspace /></ProfileProvider>; }
@@ -39,6 +39,7 @@ function Workspace() {
   const tab = location.tab;
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [history, setHistory] = useState<ReturnPoint[]>([]);
+  const previousCard = history[history.length - 1]?.inspection?.card;
   const [openedDecks, setOpenedDecks] = useState<SavedDeck[]>([]);
   const dirtyDecks = useRef(new Set<string>());
   const [visited, setVisited] = useState<Tab[]>(['scan']);
@@ -57,9 +58,13 @@ function Workspace() {
     changeLocation(next === tab ? { tab: next } : lastLocations.current[next] ?? { tab: next });
   };
   const follow = (next: Location, nextInspection: Inspection | null = null) => {
-    setHistory(points => [...points, { location, inspection }]);
+    setHistory(points => [...points, { location, inspection, cardLink: nextInspection !== null }]);
     setInspection(nextInspection);
     changeLocation(next);
+  };
+  const closeInspection = () => {
+    setInspection(null);
+    setHistory(points => points.slice(0, points.map(point => point.cardLink).lastIndexOf(false) + 1));
   };
   const back = () => {
     const previous = history[history.length - 1];
@@ -136,7 +141,9 @@ function Workspace() {
       </main>
       <div id="card-overlay" />
       {inspection && <CardSheet key={`${active}:${inspection.card.o}`} card={inspection.card} required={inspection.required}
-        inCollection={tab === 'collection'} onClose={() => setInspection(null)} onBack={history.length ? back : undefined} /> }
+        inCollection={tab === 'collection'} onClose={closeInspection} onBack={history.length ? back : undefined}
+        backLabel={previousCard ? `Torna a ${previousCard.it || previousCard.n}` : undefined}
+        onOpenRelated={card => follow(location, { card })} /> }
       </div>
       {/* Barra sospesa: Scansiona sta al centro perche' e' il modo principale
           di far entrare carte nell'app. L'ordine degli altri resta quello di

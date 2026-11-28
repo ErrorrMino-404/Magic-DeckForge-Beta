@@ -9,8 +9,10 @@ import {
   BRACKET_RULES, COMBO_CAVEAT, CATEGORY_LABEL, classifyBracket, filterForBracket,
   type Bracket, type BracketReport,
 } from './bracket';
-import { cardScore, quality, synergy, synergyCtx, type SynergyCtx } from './score';
+import { cardScore, quality, synergy, synergyCtx } from './score';
 import { ROLES, type Role, type TagIndex } from './tagindex';
+import { THEMES } from './cube';
+import { commanderThemeEvidence, commanderThemeNotes, countThemeSignals, themeSupportBonus, type ThemeSignal } from './theme';
 
 export const DECK_SIZE = 100;          // comandante incluso
 
@@ -61,6 +63,7 @@ const curveBucket = (mv: number) => Math.min(7, Math.max(0, Math.round(mv)));
 
 export interface BuiltDeck {
   commander: Card;
+  themeId?: string;
   spells: Card[];
   lands: Card[];
   basics: { name: string; color: string; count: number }[];
@@ -102,12 +105,18 @@ function spellTarget(avgMv: number, inventory: CommanderInventory): number {
  */
 function objective(
   spells: Card[],
-  ctx: SynergyCtx,
+  scores: Map<string, number>,
   roleOf: Map<string, Set<Role>>,
   roleTarget: Record<Role, number> = ROLE_TARGET,
+  theme?: { signalOf: (card: Card) => ThemeSignal | undefined; fixed: ReturnType<typeof countThemeSignals> },
 ): number {
   let sum = 0;
-  for (const c of spells) sum += cardScore(ctx, c);
+  for (const c of spells) sum += scores.get(c.o)!;
+  if (theme) {
+    const { pairs } = countThemeSignals(spells, theme.signalOf, theme.fixed);
+    // The objective rewards complementary cards and leaves slots for interaction.
+    sum += 5.2 * Math.log1p(Math.sqrt(pairs) / 8);
+  }
 
   const hist = new Array(8).fill(0);
   for (const c of spells) hist[curveBucket(c.v)]++;
@@ -143,6 +152,7 @@ function objective(
 }
 
 export interface BuildOpts extends InventoryOpts {
+  themeId?: string;
   /** Iterazioni massime di ricerca locale. Ognuna vale una sostituzione. */
   maxSwaps?: number;
   /**
@@ -183,14 +193,25 @@ export function buildCommanderDeck(
   const ctx = synergyCtx(tags, commander);
   const inventory = commanderInventory(owned, commander, opts);
   const roleTarget = roleTargetFor(opts.bracket, commander);
+  const theme = THEMES.find(candidate => candidate.id === opts.themeId);
+  const candidates = theme ? [commander, ...inventory.pool] : [];
+  const signals = theme && new Map(candidates.map(c => [c.o, commanderThemeEvidence(c, theme)]));
+  const signalOf = (c: Card) => signals?.get(c.o);
+  const pinnedIds = new Set(opts.pinned ?? []);
+  const baseRank = (c: Card) => cardScore(ctx, c);
+  const preliminary = theme && opts.bracket !== undefined ? themeSupportBonus(candidates, signalOf) : undefined;
+  const bracketRank = preliminary ? (c: Card) => baseRank(c) + preliminary(c) + Number(pinnedIds.has(c.o)) * 2 : baseRank;
 
   // Il bracket taglia qui, prima di ogni scelta: da questo punto in poi il
   // costruttore non sa nemmeno che esistevano le carte escluse. Le terre
   // passano dallo stesso filtro -- fra i Game Changer ce ne sono diverse.
   const restricted = opts.bracket === undefined
     ? { kept: inventory.pool, dropped: [] as ReturnType<typeof filterForBracket>['dropped'] }
-    : filterForBracket(inventory.pool, tags, opts.bracket, (c) => cardScore(ctx, c), [commander]);
+    : filterForBracket(inventory.pool, tags, opts.bracket, bracketRank, [commander]);
   const pool = restricted.kept;
+  const legalCandidates = theme && [commander, ...pool];
+  const support = legalCandidates && themeSupportBonus(legalCandidates, signalOf);
+  const scores = new Map(pool.map(c => [c.o, baseRank(c) + (support?.(c) ?? 0)]));
 
   const roleOf = new Map<string, Set<Role>>();
   for (const c of pool) roleOf.set(c.o, tags.rolesOf(c.o));
@@ -198,9 +219,9 @@ export function buildCommanderDeck(
   // Le terre fissate passano davanti: le magie si bloccano nella selezione piu'
   // sotto, ma le terre si tagliano per qualita' e una terra fissata in fondo
   // alla classifica sparirebbe senza che nessuno lo dica.
-  const pinnedIds = new Set(opts.pinned ?? []);
+  const landRank = (c: Card) => quality(c) + (support?.(c) ?? 0);
   const poolLands = pool.filter(isLandCard).sort((a, b) =>
-    Number(pinnedIds.has(b.o)) - Number(pinnedIds.has(a.o)) || quality(b) - quality(a));
+    Number(pinnedIds.has(b.o)) - Number(pinnedIds.has(a.o)) || landRank(b) - landRank(a));
   const poolSpells = pool.filter((c) => !isLandCard(c));
 
   // La capacita' di terre va riletta dopo il filtro: le terre escluse dal
@@ -216,7 +237,7 @@ export function buildCommanderDeck(
   // --- selezione delle magie -------------------------------------------------
   // Prima i ruoli, poi il resto a punteggio. Al contrario il mazzo si
   // riempirebbe di bombe scoordinate senza rimozioni ne ramp.
-  const byScore = [...poolSpells].sort((a, b) => cardScore(ctx, b) - cardScore(ctx, a));
+  const byScore = [...poolSpells].sort((a, b) => scores.get(b.o)! - scores.get(a.o)!);
   const chosen: Card[] = [];
   const taken = new Set<string>();
 
@@ -294,7 +315,10 @@ export function buildCommanderDeck(
   // piu l obiettivo. Scegliere 63 carte fra centinaia non e risolvibile in modo
   // esatto, ma qui converge in pochi passi.
   const bench = byScore.filter((c) => !taken.has(c.o)).slice(0, 80);
-  let best = objective(chosen, ctx, roleOf, roleTarget);
+  const themeCoverage = (lands: Card[]) => countThemeSignals([commander, ...lands], signalOf);
+  const themeContext = theme ? { signalOf, fixed: themeCoverage(poolLands.slice(0, DECK_SIZE - 1 - chosen.length)) } : undefined;
+  const evaluate = () => objective(chosen, scores, roleOf, roleTarget, themeContext);
+  let best = evaluate();
 
   for (let iter = 0; iter < maxSwaps && bench.length; iter++) {
     let bestGain = 0;
@@ -303,7 +327,7 @@ export function buildCommanderDeck(
 
     // I peggiori in mazzo sono i candidati piu promettenti all uscita.
     const order = chosen
-      .map((c, i) => ({ i, s: cardScore(ctx, c) }))
+      .map((c, i) => ({ i, s: scores.get(c.o)! }))
       .filter(({ i }) => i >= pinnedCount)
       .sort((a, b) => a.s - b.s)
       .slice(0, 20);
@@ -312,7 +336,7 @@ export function buildCommanderDeck(
       const removed = chosen[i];
       for (let j = 0; j < bench.length; j++) {
         chosen[i] = bench[j];
-        const v = objective(chosen, ctx, roleOf, roleTarget);
+        const v = evaluate();
         if (v - best > bestGain) {
           bestGain = v - best;
           outIdx = i;
@@ -335,8 +359,31 @@ export function buildCommanderDeck(
   for (let pass = 0; pass < 3; pass++) {
     const currentAvg = chosen.length ? chosen.reduce((a, c) => a + c.v, 0) / chosen.length : 3;
     const target = spellTarget(currentAvg, stock);
-    if (chosen.length > target) chosen.splice(target);
+    if (themeContext && chosen.length > target) {
+      while (chosen.length > target) {
+        let bestIndex = chosen.length - 1;
+        let bestReducedScore = -Infinity;
+        for (let i = pinnedCount; i < chosen.length; i++) {
+          const [removed] = chosen.splice(i, 1);
+          const reducedScore = evaluate();
+          chosen.splice(i, 0, removed);
+          if (reducedScore > bestReducedScore) {
+            bestIndex = i;
+            bestReducedScore = reducedScore;
+          }
+        }
+        chosen.splice(bestIndex, 1);
+      }
+    } else if (chosen.length > target) {
+      chosen.splice(target);
+    }
     if (chosen.length < target) {
+      if (themeContext) {
+        for (const r of ROLES) roleCount[r] = 0;
+        for (const c of chosen) {
+          for (const r of roleOf.get(c.o) || []) roleCount[r]++;
+        }
+      }
       const inDeck = new Set(chosen.map((c) => c.o));
       for (const c of byScore) {
         if (chosen.length >= target) break;
@@ -365,6 +412,7 @@ export function buildCommanderDeck(
   // Il tetto e' quanto se ne possiede: non si inventano terre.
   const landSlots = Math.min(DECK_SIZE - 1 - chosen.length, stock.landCapacity);
   const lands = poolLands.slice(0, Math.min(poolLands.length, landSlots));
+  if (themeContext) themeContext.fixed = themeCoverage(lands);
 
   // Le basi seguono i pip effettivi del mazzo, non i colori dell identita: un
   // mazzo puo essere nominalmente tricolore e in pratica quasi mono.
@@ -480,6 +528,7 @@ export function buildCommanderDeck(
   }
 
   const notes: string[] = [];
+  if (theme) notes.push(...commanderThemeNotes(theme, [commander, ...chosen, ...lands], legalCandidates, signalOf));
   for (const r of ROLES) {
     const { got, target } = roles[r];
     if (target && got < target) {
@@ -538,6 +587,7 @@ export function buildCommanderDeck(
 
   return {
     commander,
+    ...(theme && { themeId: theme.id }),
     spells: chosen,
     lands,
     basics,
@@ -546,7 +596,7 @@ export function buildCommanderDeck(
     curve,
     avgMv,
     sources,
-    score: objective(chosen, ctx, roleOf, roleTarget),
+    score: evaluate(),
     poolSize: pool.length,
     notes,
   };

@@ -102,6 +102,7 @@ function validateDeck(value: unknown, index: number): SavedDeck | string {
     id: value.id, name: value.name.trim(), format: 'commander', commander: value.commander,
     spells, lands, basics, createdAt: value.createdAt, updatedAt: value.updatedAt,
     ...(value.bracket !== undefined ? { bracket: value.bracket as 1 | 2 | 3 | 4 | 5 } : {}),
+    ...(typeof value.themeId === 'string' && /^[a-z0-9-]{1,64}$/.test(value.themeId) ? { themeId: value.themeId } : {}),
   };
 }
 
