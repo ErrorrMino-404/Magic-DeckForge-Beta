@@ -1,6 +1,6 @@
 import { frontFace, tribesOf } from '../card-facets';
 import type { Card } from '../types';
-import { isBasicLand } from './commander';
+import { isBasicLand, isCommander, playableUnder } from './commander';
 import { hasPreparedSpell, quality } from './score';
 import type { TagIndex } from './tagindex';
 
@@ -30,7 +30,9 @@ const NAMED_CLAUSE = /^Partner with ([^\n]+)|\bSearch your library for [^.\n]*?\
 
 function signals(card: Card, tags: TagIndex): CardSignals {
   const rules = card.x.includes('(') ? card.x.replace(/\([^\n]*?\)/g, '') : card.x;
-  const typalPayoffs = Array.from(rules.matchAll(TYPAL_PAYOFF)).flatMap(([, staticType, countType, castType]) => {
+  // A hyphen is a word boundary: "non-Human creatures" would otherwise match Human.
+  const positiveTypes = rules.replace(/\bnon-[A-Za-z]+\b/gi, '');
+  const typalPayoffs = Array.from(positiveTypes.matchAll(TYPAL_PAYOFF)).flatMap(([, staticType, countType, castType]) => {
     const type = staticType ?? countType ?? castType;
     const singular = TYPAL_PLURALS[type] ?? (type.endsWith('s') ? type.slice(0, -1) : type);
     return singular === type ? [type] : [type, singular];
@@ -52,8 +54,12 @@ const createsCreatureTokens: Signal = ({ rules }) => /(?:^|[.:,•]\s*|\b(?:then
 const sacrificeCreatures: Signal = ({ rules, has }) => has('sacrifice-outlet-creature', 'sacrifice-outlet-universal')
   || /\b[Ss]acrifice (?:a |another |two |three |an? [^:]*? and\/or )?(?:creatures?|[^:.\n]*?tokens?):/.test(rules);
 const deathTrigger: Signal = ({ rules }) => /^(?:When|Whenever) [^.,\n]*\b(?:dies|die),/m.test(rules);
-const drawsCards: Signal = ({ rules, has }) => has('repeatable-pure-draw', 'curiosity', 'curiosity-like', 'pure-draw', 'draw-engine')
-  || /(?:^|[.:,]\s*)[Dd]raw (?:a|one|two|three|four|X|that many|cards?)\b/m.test(rules);
+const drawsCards: Signal = ({ rules, has }) => {
+  // A replacement such as Phial of Galadriel still needs an independent draw.
+  const abilities = rules.split('\n').filter(line => !/\bwould draw\b.*\binstead\b/i.test(line));
+  if (abilities.some(line => /(?:^|[.:,]\s*)[Dd]raw (?:a|one|two|three|four|X|that many|cards?)\b/.test(line))) return true;
+  return abilities.join('\n') === rules && has('repeatable-pure-draw', 'curiosity', 'curiosity-like', 'pure-draw', 'draw-engine');
+};
 const entersTrigger: Signal = ({ rules }) => /^(?:When|Whenever) [^.,\n]*\benters\b[^.,\n]*,/m.test(rules);
 const ownEntersTrigger: Signal = ({ card, rules }) => {
   if (/^(?:When|Whenever) this (?:creature|artifact|permanent) enters\b/m.test(rules)) return true;
@@ -63,6 +69,13 @@ const ownEntersTrigger: Signal = ({ card, rules }) => {
 
 /** Il testo Oracle copre anche le carte più recenti, ancora prive di tag. */
 const INTERACTIONS: Interaction[] = [
+  {
+    enables: ({ card, rules }) => card.k?.some(k => ['Flashback', 'Escape', 'Foretell', 'Plot', 'Rebound', 'Suspend'].includes(k)) === true
+      || /\byou may (?:play|cast) [^.\n]*?from (?:your graveyard|exile|the top of your library)\b/i.test(rules)
+      || /\bexile the top [^.\n]*?of your library\b[^.\n]*[.,] [^.\n]*?you may (?:play|cast) (?:it|them|that card|those cards)\b/i.test(rules),
+    rewards: ({ rules }) => /\bif you've played a land or cast a spell this turn from anywhere other than your hand\b/i.test(rules),
+    reason: 'Giocare una terra o lanciare una magia da fuori della mano soddisfa la condizione dell’altra carta a fine turno.',
+  },
   {
     enables: createsTokens,
     rewards: ({ rules, has }) => has('token-doubler') || /\btokens?\b[^.\n]*\b(?:twice|double)\b[^.\n]*\binstead\b/i.test(rules),
@@ -112,12 +125,17 @@ const INTERACTIONS: Interaction[] = [
   {
     enables: drawsCards,
     rewards: ({ rules, has }) => has('second-draw-matters') || /\bwhenever you draw your second card\b/i.test(rules),
-    reason: 'La pescata extra può farti pescare la seconda carta del turno e far scattare l’abilità.',
+    reason: 'La pescata extra aiuta a soddisfare la condizione di pescare almeno due carte nello stesso turno.',
   },
   {
     enables: drawsCards,
-    rewards: ({ rules, has }) => has('draw-matters') || /\bwhenever you draw (?:a|one or more) cards?\b/i.test(rules),
+    rewards: ({ rules }) => /\bwhenever you draw (?:a|one or more) cards?\b/i.test(rules),
     reason: 'La pescata extra alimenta l’abilità dell’altra carta quando peschi.',
+  },
+  {
+    enables: drawsCards,
+    rewards: ({ rules }) => /if you would draw a card while you have no cards in hand, draw two cards instead/i.test(rules),
+    reason: 'Se hai la mano vuota al momento della pescata, peschi due carte al posto di una.',
   },
   {
     enables: ({ rules, card, has }) => has('lifegain', 'repeatable-lifegain', 'soul-warden-ability')
@@ -131,9 +149,14 @@ const INTERACTIONS: Interaction[] = [
     reason: 'Una carta mette segnalini +1/+1 e l’altra ne aumenta il numero.',
   },
   {
-    enables: ({ type }) => /\b(?:Instant|Sorcery)\b/.test(type),
-    rewards: ({ rules }) => /\bwhenever you cast (?:an? )?(?:instant|sorcery)(?: or (?:instant|sorcery))? spell\b(?!\s*(?:with|that)\b)/i.test(rules),
-    reason: 'Lanciare l’istantaneo o la stregoneria può attivare l’abilità dell’altra carta.',
+    enables: ({ type }) => /\bInstant\b/.test(type),
+    rewards: ({ rules }) => /\bwhenever you cast (?:an? )?(?:instant(?: or sorcery)?|sorcery or instant) spell\b(?!\s*(?:with|that)\b)/i.test(rules),
+    reason: 'Lanciare l’istantaneo può innescare l’abilità dell’altra carta.',
+  },
+  {
+    enables: ({ type }) => /\bSorcery\b/.test(type),
+    rewards: ({ rules }) => /\bwhenever you cast (?:an? )?(?:sorcery(?: or instant)?|instant or sorcery) spell\b(?!\s*(?:with|that)\b)/i.test(rules),
+    reason: 'Lanciare la stregoneria può innescare l’abilità dell’altra carta.',
   },
   {
     enables: ({ type }) => /\b(?:Aura|Equipment|Vehicle)\b/.test(type),
@@ -211,6 +234,7 @@ async function prepareCatalog(catalog: readonly Card[], tags: TagIndex): Promise
 async function findMatches(card: Card, catalog: CatalogSignals): Promise<RankedMatch[]> {
   const { tags } = catalog;
   const selected = signals(card, tags);
+  const asCommander = isCommander(card);
   const pairs = INTERACTIONS.flatMap(({ enables, rewards, reason }) => [
     ...(enables(selected) ? [{ matches: rewards, reason }] : []),
     ...(rewards(selected) ? [{ matches: enables, reason }] : []),
@@ -226,6 +250,7 @@ async function findMatches(card: Card, catalog: CatalogSignals): Promise<RankedM
     }
     const candidate = other.card;
     if (candidate.o === card.o || !(card.l & candidate.l)) continue;
+    if (asCommander && !playableUnder(candidate, card)) continue;
     const sharedTheme = themes.find(slug => other.has(slug));
     const listedByName = namesCard(other.namedReferences, selected.name) || namesCard(selected.namedReferences, other.name);
     const matchedTribe = other.tribes.find(tribe => selected.typalPayoffs.includes(tribe))

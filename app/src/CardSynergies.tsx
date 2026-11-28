@@ -3,6 +3,7 @@ import { liveQuery } from 'dexie';
 import { CARDS, db, getTagIndex } from './db';
 import { suggestCardSynergies, type CardSuggestion } from './engine/card-synergies';
 import { imageUrl, type Card } from './types';
+import { isCommander } from './engine/commander';
 
 interface Props {
   card: Card;
@@ -39,6 +40,7 @@ export default function CardSynergies({ card, profileId, onOpen }: Props) {
 
   return <section className="card-connections" aria-label="Carte in sinergia">
     <h4>Carte in sinergia</h4>
+    {isCommander(card) && <p>Carte giocabili con {card.it || card.n} come comandante.</p>}
     {status ? <p role={error ? 'alert' : 'status'}>{status}</p> : <ul className="card-deck-links card-synergy-links">
       {suggestions?.map(suggestion => <li key={suggestion.card.o}>
         <button type="button" onClick={() => onOpen(suggestion.card)}>
